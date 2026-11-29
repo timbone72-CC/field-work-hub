@@ -16,10 +16,11 @@ function node(tag = 'div') {
     addEventListener() {}
   };
 }
-function render(issues) {
+function render(issues, unreadOnly = false) {
   const elements = {
     'notification-list': node(),
-    'notification-count': node()
+    'notification-count': node(),
+    'notification-unread-only': {checked: unreadOnly}
   };
   const context = {
     issues,
@@ -56,4 +57,35 @@ test('current alerts still display while historical noncurrent items are exclude
   assert.equal(list.tag, 'ol');
   assert.equal(list.children.length, 1);
   assert.equal(list.children[0].children[0].textContent, 'Past due date');
+});
+
+test('unread-only filter hides acknowledged issues without hiding current unread work', () => {
+  const live = [
+    {id:'ack',current:true,acknowledged:true,type:'OVERDUE',
+      work_order_id:'previous',first_at:'2026-10-25T12:00:00Z'},
+    {id:'unread',current:true,acknowledged:false,type:'OVERDUE',
+      work_order_id:'new',first_at:'2026-10-26T12:00:00Z'},
+    {id:'resolved',current:false,acknowledged:false,type:'OVERDUE',
+      work_order_id:'old',first_at:'2026-10-24T12:00:00Z'}
+  ];
+  const all = render(live);
+  assert.equal(all['notification-list'].children[0].children.length, 2);
+  const filtered = render(live, true);
+  const shown = filtered['notification-list'].children[0].children;
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].children[0].textContent, 'Past due date');
+  assert.equal(filtered['notification-count'].textContent,
+    '1 current unread alerts in this bounded view');
+});
+
+test('unread-only filter gives an honest empty state while acknowledged work remains', () => {
+  const filtered = render([{
+    id:'ack',current:true,acknowledged:true,type:'OVERDUE',
+    work_order_id:'previous',first_at:'2026-10-25T12:00:00Z'
+  }], true);
+  assert.equal(filtered['notification-list'].children[0].tag, 'p');
+  assert.match(filtered['notification-list'].children[0].textContent,
+    /No current unread alerts/);
+  assert.equal(filtered['notification-count'].textContent,
+    '0 current unread alerts in this bounded view');
 });
