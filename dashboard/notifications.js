@@ -31,6 +31,8 @@ const NotificationCenter=(()=>{
     fetching=false;fetchingToken=null;
     clearDisplayed();
     el('notification-status').textContent='';
+    const unreadOnly=el('notification-unread-only');
+    if(unreadOnly)unreadOnly.checked=false;
     el('notification-org-timezone').value='America/Chicago';
     el('notification-push-status').textContent=
       'Phone and computer push has not passed provider activation. No device is enrolled by opening this page.';
@@ -129,10 +131,16 @@ const NotificationCenter=(()=>{
     el('notification-count').textContent=
       issues.filter(x=>x.current&&!x.acknowledged).length+
       ' current unread alerts in this bounded view';
-    const currentIssues=issues.filter(item=>item.current);
+    // Filtering is browser-only; the server remains authoritative for
+    // which alerts this office user may see and whether they are current.
+    const unreadOnly=el('notification-unread-only')?.checked===true;
+    const currentIssues=issues.filter(item=>
+      item.current&&(!unreadOnly||!item.acknowledged));
     if(currentIssues.length===0){
       const p=document.createElement('p');p.className='muted';
-      p.textContent='No current alerts in the latest server-evaluated work orders.';
+      p.textContent=unreadOnly
+        ?'No current unread alerts in the latest server-evaluated work orders.'
+        :'No current alerts in the latest server-evaluated work orders.';
       host.append(p);return;
     }
     const list=document.createElement('ol');
@@ -241,7 +249,10 @@ const NotificationCenter=(()=>{
     el('notification-center').addEventListener('toggle',()=>{
       if(el('notification-center').open&&accessToken)load();
     });
-    el('notification-refresh').addEventListener('click',load);
+    el('notification-refresh').addEventListener('click',()=>load(true));
+    el('notification-unread-only')?.addEventListener('change',()=>{
+      if(settings)renderAlerts();
+    });
     el('notification-push-enable').addEventListener('click',async()=>{
       if(busy||!settings?.push_ready||!PushDevice.supported())return;
       const klass=el('notification-device-class').value;
