@@ -5,8 +5,6 @@ on:
   push:
     branches:
       - main
-      - feat/**
-      - fix/**
 
 jobs:
   build:
@@ -43,8 +41,6 @@ jobs:
           grep -q 'Approve Reassignment' app/src/main/java/com/inandout/fieldphotoprep/team/internal/MainActivity.java
           grep -q 'Decline Reassignment' app/src/main/java/com/inandout/fieldphotoprep/team/internal/MainActivity.java
           grep -q 'Assignment receipt: Confirmed' app/src/main/java/com/inandout/fieldphotoprep/team/internal/MainActivity.java
-      - name: Run focused Phase 5 regression tests
-        run: gradle :app:testDebugUnitTest --tests '*PhotoCleanupExecutorTest' --tests '*PhotoRecoveryArchiveTest' --tests '*PhotoTransferTest' --tests '*SessionCoordinatorTest' --tests '*SessionOperationGuardTest' --tests '*RoomMigrationTest' --tests '*OfflineActionTest' --tests '*PhotoRequirementsTest' --tests '*FinishFeedbackTest' --tests '*ProtectedPhotoTest' --tests '*CameraLensMathTest' --tests '*UpdateReleasePolicyTest'
       - name: Run complete Android JVM tests
         run: gradle :app:testDebugUnitTest
       - name: Build internal Team APK
