@@ -19,6 +19,18 @@ class AndroidScope(unittest.TestCase):
         self.assertTrue(reusable("pull_request", [("M", "docs/ROADMAP.md"),
                                                  ("M", "dashboard/styles.css")], [GOOD], BASE))
 
+    def test_backend_node_test_only_changes_reuse_android_evidence(self):
+        path = "tests/functions/client-delivery-hosted-cutover-off.test.mjs"
+        self.assertTrue(reusable("pull_request", [("M", path)], [GOOD], BASE))
+        self.assertFalse(reusable("pull_request", [("M", path)], [], BASE))
+        for other in ("supabase/functions/client-delivery/index.ts",
+                      "supabase/migrations/new.sql", "app/build.gradle",
+                      "tests/functions/helper.mjs", "tests/functions/nested/a.test.mjs",
+                      ".github/workflows/dashboard-ci.yml"):
+            self.assertFalse(reusable("pull_request", [("M", path), ("M", other)], [GOOD], BASE))
+        for status in ("A", "D", "T", "R100"):
+            self.assertFalse(reusable("pull_request", [(status, path)], [GOOD], BASE))
+
     def test_full_when_scope_unknown_or_runtime_sensitive(self):
         for path in ("app/src/main/AndroidManifest.xml", "app/build.gradle",
                      "dashboard/app.js", "supabase/functions/client-delivery/index.ts",
