@@ -6,7 +6,7 @@ Define which tests run, when they run, and when testing must stop work. The goal
 
 ## Mandatory reread before test planning
 
-Follow `AGENTS.md` and `RULE_INDEX.md` for the mandatory reads and approved behavior; testing cannot invent a product rule. Read the staging doctrine for genuine device boundaries. Prior CI from another runtime head cannot establish final-head verification.
+Follow `AGENTS.md` and `RULE_INDEX.md` for the mandatory reads and approved behavior; testing cannot invent a product rule. Read the staging doctrine for genuine device boundaries. Prior CI from another runtime head cannot establish final-head verification unless the current required workflow positively verifies identical relevant inputs and eligible successful trusted main evidence under the approved change-aware rule below.
 
 ## Development loop
 
@@ -20,11 +20,13 @@ Follow `AGENTS.md` and `RULE_INDEX.md` for the mandatory reads and approved beha
 Before merging a runtime change:
 
 1. focused tests for the changed behavior pass;
-2. the complete automated suite passes once on the exact final runtime head;
+2. complete affected automated suites pass once on the exact final runtime head; unaffected component evidence may be reused only under an implemented, verified, approved change-aware rule;
 3. affected checks that genuinely gate merge pass; checks requiring deployed operation occur at the authorized activation/acceptance boundary, not before deployment;
 4. the tested head is the head proposed for merge.
 
 A successful CI run on the exact final runtime head satisfies the complete-suite requirement. Do not duplicate it locally without a concrete reason.
+
+**Change-aware Android verification (Package 2):** Keep the required Android workflow/job. For PRs based on an ancestor main commit with a successful complete Android main-push run, reuse that evidence only when the entire exact base-to-head change set consists of modifications to `docs/ROADMAP.md`, `dashboard/styles.css` and/or existing top-level `tests/functions/*.test.mjs` Node test files (the existing required dashboard/functions gate runs these tests). Missing evidence, other paths, additions/deletions/renames, changed workflows, shared contracts, source or dependencies, ambiguous comparisons and main pushes run full Android verification. Record the reused base in the job log; do not claim a new APK or test execution. Exact-main build, signer and artifact verification remain mandatory. Backend runtime source, migrations, shared contracts and security-sensitive changes still require full applicable verification. Do not add one-off exceptions for individual PRs. Expand only after demonstrating independence in the existing workflow and regression suite.
 
 ## Accepted evidence and retest decision
 
