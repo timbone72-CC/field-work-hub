@@ -17,10 +17,8 @@ Deno.serve(createDeliveryHandler({
  pinnedTestPackageId:'',
  pinnedTestDestinationId:'',
  pinnedTestRootFolderId:'',
- // Two distinct Admin-approved disposable FWH TEST packages pinned to the
- // same existing verified destination/root. Literal pins alone authorize
- // NOTHING: the two-slot worker and all other mutating modes stay hard OFF.
- // No request body or environment variable can select a different package.
+ // Completed fixed-package TEST deliveries retain their durable receipts.
+ // Retire hosted identities; the two-slot worker remains hard OFF.
  twoPackageTestEnabled:false,
  // TEST queue remains OFF without the dedicated backend flag and exact
  // project/evidence pin. Neither GitHub cron nor SQL dispatch is set here.
@@ -36,10 +34,7 @@ Deno.serve(createDeliveryHandler({
   projectUrl:Deno.env.get('SUPABASE_URL')??'',
   evidenceClass:Deno.env.get('FWH_TEST_EVIDENCE_CLASS')??''
  }),
- twoPackageTestPins:[
-  {packageId:'e18463b2-9afe-41b8-9700-721738839b22',destinationId:'06f157eb-230c-44b5-b3d4-a7508110bfd7',rootId:'1krqtqQ2geh59IDcyJ9-lCsZ6NnGQmVDK'},
-  {packageId:'e690b8c4-708f-44c2-b6f3-4da01dc07ac4',destinationId:'06f157eb-230c-44b5-b3d4-a7508110bfd7',rootId:'1krqtqQ2geh59IDcyJ9-lCsZ6NnGQmVDK'}
- ],
+ twoPackageTestPins:[],
  // Independent TEST-only identity/root GET gate; this cannot enable Send.
  testPreflightEnabled:Deno.env.get('FWH_CLIENT_TEST_PREFLIGHT_ENABLED')==='true',
  // Separate, explicitly enabled original-ID disposable TEST recovery only.
