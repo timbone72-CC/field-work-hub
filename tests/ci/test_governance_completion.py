@@ -44,7 +44,7 @@ def roadmap(first="ACTIVE", second="PLANNED", selected="5E-T02"):
 
 class CompletionGovernance(unittest.TestCase):
     def check(self, line="return ownerId.equals(receipt.photoId);", body=BODY,
-              filename="app/src/main/X.java", comments=(), after=None):
+              filename="app/src/main/X.java", comments=(), after=None, file_changes=None):
         event = {"pull_request": {"number": 123, "body": body, "draft": False,
                  "head": {"ref": "example", "sha": HEAD, "repo": {"full_name": REPO}},
                  "base": {"sha": BASE, "repo": {"owner": {"login": "owner"}}}}}
@@ -53,8 +53,9 @@ class CompletionGovernance(unittest.TestCase):
             if "/pulls?state=open" in url:
                 result = []
             elif "/pulls/123/files?" in url:
-                result = [{"filename": filename, "status": "modified",
-                           "additions": 1, "patch": "+" + line}]
+                result = file_changes if file_changes is not None else [
+                    {"filename": filename, "status": "modified",
+                     "additions": 1, "deletions": 0, "patch": "+" + line}]
             elif "/issues/123/comments?" in url:
                 result = list(comments)
             elif "/contents/docs/ROADMAP.md?ref=" in url:
@@ -94,6 +95,79 @@ class CompletionGovernance(unittest.TestCase):
                          "author_association": "OWNER", "body": marker.replace(HEAD, BASE)}])[0])
         self.assertTrue(self.check(line, body, comments=[{"user": {"login": "owner"},
                         "author_association": "OWNER", "body": marker}])[0])
+
+    def test_level3_approval_is_exact_head_and_owner(self):
+        body = BODY.replace("Level 2", "Level 3").replace(
+            "Level 3 merge approval: N/A", "Level 3 merge approval: APPROVED")
+        marker = f"APPROVE LEVEL 3 MERGE #123 {HEAD}"
+        def comment(login="owner", association="OWNER", text=marker):
+            return {"user": {"login": login}, "author_association": association, "body": text}
+        for comments in [[], [comment(login="agent")], [comment(association="MEMBER")],
+                         [comment(text=marker.replace(HEAD, BASE))],
+                         [comment(text="quoted: " + marker)]]:
+            self.assertFalse(self.check(body=body, comments=comments)[0])
+        self.assertTrue(self.check(body=body, comments=[comment()])[0])
+        self.assertFalse(self.check(body=body.replace("APPROVED", "PENDING"),
+                                    comments=[comment()])[0])
+
+    def test_protected_removal_requires_review(self):
+        for item in [
+            {"filename": "app/src/main/X.java", "status": "removed",
+             "deletions": 1, "additions": 0, "patch": "-class X {}"},
+            {"filename": "notes.txt", "previous_filename": "tests/important.py",
+             "status": "renamed", "additions": 0, "deletions": 0},
+            {"filename": "tests/example.py", "status": "modified",
+             "deletions": 1, "additions": 0, "patch": "-def test_recovery():"},
+            {"filename": "tests/example.py", "status": "modified",
+             "deletions": 1, "additions": 0},
+            {"filename": "tests/example.test.js", "status": "modified",
+             "deletions": 1, "additions": 0, "patch": "-test('protected behavior', () => {});"},
+        ]:
+            ok, output = self.check(file_changes=[item])
+            self.assertFalse(ok, output)
+            self.assertIn("Protected file or test coverage removal requires Level 3 review", output)
+        self.assertTrue(self.check(filename="tests/example.py",
+                                   line="def test_added_coverage():")[0])
+
+    def test_platform_maintenance_cannot_include_business_paths(self):
+        body = (BODY.replace("Level 2", "Level 3")
+                .replace("Affected surfaces: Android", "Affected surfaces: GitHub Actions, Android")
+                .replace("Level 3 merge approval: N/A", "Level 3 merge approval: APPROVED")
+                .replace("Construction task: 5E-T02", "Construction task: N/A")
+                .replace("FWH-F05 / FWH-AC2", "FWH-PLATFORM / FWH-AC2")
+                .replace("Finish the normal guarded cleanup feature",
+                         "Preserve FWH-F05 coverage while deduplicating CI"))
+        comments = [{"user": {"login": "owner"}, "author_association": "OWNER",
+                     "body": f"APPROVE LEVEL 3 MERGE #123 {HEAD}"}]
+        self.assertTrue(self.check(body=body, filename=".github/workflows/android-ci.yml",
+                                   comments=comments)[0])
+        self.assertFalse(self.check(body=body, filename="app/src/main/X.java",
+                                    comments=comments)[0])
+        self.assertFalse(self.check(body=body, filename="tests/dashboard/feature.test.js",
+                                    comments=comments)[0])
+        self.assertFalse(self.check(body=body, filename=".github/workflows/android-ci.yml")[0])
+
+    def test_ci_runs_full_suites_on_pr_and_main_only(self):
+        workflows = Path(".github/workflows")
+        for name in ("android-ci.yml", "dashboard-ci.yml", "database-ci.yml"):
+            source = (workflows / name).read_text()
+            triggers = source.split("jobs:", 1)[0]
+            self.assertIn("  pull_request:", triggers)
+            self.assertIn("  push:", triggers)
+            self.assertIn("main", triggers)
+            self.assertNotIn("feat/**", triggers)
+            self.assertNotIn("fix/**", triggers)
+            self.assertNotIn("paths:", triggers)
+        android = (workflows / "android-ci.yml").read_text()
+        self.assertEqual(android.count("run: gradle :app:testDebugUnitTest"), 1)
+        self.assertNotIn("testDebugUnitTest --tests", android)
+        self.assertIn("gradle :app:assembleDebug", android)
+        self.assertIn("Verify stable Team test APK signer", android)
+        self.assertIn("Build evidence-preserving recovery APK", android)
+        dashboard = (workflows / "dashboard-ci.yml").read_text()
+        self.assertIn("node --test tests/dashboard/*.test.js", dashboard)
+        self.assertNotIn("node --test tests/dashboard/job-workspace.test.js", dashboard)
+        self.assertIn("node tests/dashboard/browser/workspace.cjs", dashboard)
 
     def test_new_or_invalidated_evidence(self):
         for declaration, expected in [
