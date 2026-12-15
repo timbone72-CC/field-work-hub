@@ -34,10 +34,13 @@ jobs:
           def reusable(event, changes, evidence, base):
               # Start with positively identified non-Android inputs only.
               safe = {"docs/ROADMAP.md", "dashboard/styles.css"}
+              # Backend Node tests run in the required dashboard/functions gate.
+              def independent(path):
+                  return path in safe or bool(re.fullmatch(r"tests/functions/[^/]+\.test\.mjs", path))
               return (
                   event == "pull_request"
                   and bool(changes)
-                  and all(status == "M" and path in safe for status, path in changes)
+                  and all(status == "M" and independent(path) for status, path in changes)
                   and any(
                       run.get("head_sha") == base
                       and run.get("head_branch") == "main"
@@ -77,7 +80,7 @@ jobs:
                       full = not reusable(event, changes, runs, base)
                       if not full:
                           print(f"Reusing successful full Android main-push verification at {base}; "
-                                "only approved documentation/presentation inputs changed.")
+                                "only approved independent documentation, presentation or backend test inputs changed.")
               except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
                   print(f"Evidence unavailable or ambiguous; run full Android verification: {exc}")
               with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -122,7 +125,11 @@ jobs:
           grep -q 'Assignment receipt: Confirmed' app/src/main/java/com/inandout/fieldphotoprep/team/internal/MainActivity.java
       - name: Run complete Android JVM tests
         if: steps.scope.outputs.run_full != 'false'
-        run: gradle :app:testDebugUnitTest
+        env:
+          # Robolectric resolves Android runtime JARs independently of Gradle.
+          # Use the official Maven Central endpoint and expose acquisition errors.
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2 -Drobolectric.logging.enabled=true
+        run: gradle :app:testDebugUnitTest --info
       - name: Build internal Team APK
         if: steps.scope.outputs.run_full != 'false'
         run: gradle :app:assembleDebug
