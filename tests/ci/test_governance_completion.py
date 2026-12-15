@@ -44,9 +44,11 @@ def roadmap(first="ACTIVE", second="PLANNED", selected="5E-T02"):
 
 class CompletionGovernance(unittest.TestCase):
     def check(self, line="return ownerId.equals(receipt.photoId);", body=BODY,
-              filename="app/src/main/X.java", comments=(), after=None, file_changes=None):
+              filename="app/src/main/X.java", comments=(), after=None, file_changes=None,
+              author="owner", head_repo=REPO):
         event = {"pull_request": {"number": 123, "body": body, "draft": False,
-                 "head": {"ref": "example", "sha": HEAD, "repo": {"full_name": REPO}},
+                 "user": {"login": author},
+                 "head": {"ref": "example", "sha": HEAD, "repo": {"full_name": head_repo}},
                  "base": {"sha": BASE, "repo": {"owner": {"login": "owner"}}}}}
         def fake_api(request, timeout=30):
             url = request.full_url
@@ -109,6 +111,31 @@ class CompletionGovernance(unittest.TestCase):
         self.assertTrue(self.check(body=body, comments=[comment()])[0])
         self.assertFalse(self.check(body=body.replace("APPROVED", "PENDING"),
                                     comments=[comment()])[0])
+
+    def test_chat_approval_record_requires_current_head_and_owner_origin(self):
+        body = BODY.replace("Level 2", "Level 3").replace(
+            "Level 3 merge approval: N/A", "Level 3 merge approval: APPROVED")
+        receipt = body.replace("## Evidence",
+                               f"- Level 3 approved head: {HEAD}\n"
+                               "- Level 3 approval evidence: CHAT: 2026-12-14 operator approved reviewed example\n\n"
+                               "## Evidence")
+        self.assertTrue(self.check(body=receipt)[0])
+        self.assertFalse(self.check(body=receipt.replace(HEAD, BASE))[0])
+        self.assertFalse(self.check(body=receipt.replace("CHAT:", "UNKNOWN:"))[0])
+        self.assertFalse(self.check(body=receipt, author="contributor")[0])
+        self.assertFalse(self.check(body=receipt, head_repo="contributor/fwh")[0])
+        self.assertFalse(self.check(body=receipt.replace("APPROVED", "PENDING"))[0])
+        checker_body = receipt.replace("Affected surfaces: Android",
+                                       "Affected surfaces: GitHub Actions")
+        checker = ".github/workflows/governance-check.yml"
+        self.assertFalse(self.check(body=checker_body, filename=checker)[0])
+        owner = {"user": {"login": "owner"}, "author_association": "OWNER",
+                 "body": f"APPROVE LEVEL 3 MERGE #123 {HEAD}"}
+        self.assertTrue(self.check(body=checker_body, filename=checker, comments=[owner])[0])
+        self.assertFalse(self.check(body=checker_body, file_changes=[
+            {"filename": "notes.yml", "previous_filename": checker,
+             "status": "renamed", "additions": 0, "deletions": 0}
+        ])[0])
 
     def test_protected_removal_requires_review(self):
         for item in [
