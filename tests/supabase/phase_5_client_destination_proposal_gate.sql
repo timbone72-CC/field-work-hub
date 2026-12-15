@@ -17,6 +17,7 @@ declare
  layout_action uuid:=gen_random_uuid(); explicit_revision uuid;
  root_id text:='fwh_disposable_root_123456789';
  denied boolean;
+ invalid_claims jsonb;
 begin
  insert into public.organizations(id,name)
  values(org1,'DESTINATION DISPOSABLE ONE'),(org2,'DESTINATION DISPOSABLE TWO');
@@ -242,6 +243,55 @@ begin
  then raise exception 'Verified-inactive layout action was not replay-safe';end if;
  if public.admin_get_client_folder_layout(proposed_id)->>'active'<>'false'
  then raise exception 'Saving layout activated client Send';end if;
+
+ -- Current Admin authority must be definite, including when the session
+ -- or current work authorization is absent. Reuse this disposable destination.
+ for invalid_claims in
+  select value from jsonb_array_elements(jsonb_build_array(
+   jsonb_build_object('sub',admin1,
+    'app_metadata',jsonb_build_object('role','ADMIN','organization_id',org1)),
+   jsonb_build_object('sub',admin1,'session_id',admin2,
+    'app_metadata',jsonb_build_object('role','ADMIN','organization_id',org1)),
+   jsonb_build_object('sub',admin1,'session_id',admin1,'is_anonymous',true,
+    'app_metadata',jsonb_build_object('role','ADMIN','organization_id',org1))
+  ))
+ loop
+  perform set_config('request.jwt.claims',invalid_claims::text,true);
+  denied:=false;
+  begin perform public.admin_get_client_folder_layout(proposed_id);
+  exception when insufficient_privilege then denied:=true;end;
+  if not denied then raise exception 'Invalid current session read client folder layout';end if;
+  denied:=false;
+  begin perform public.admin_set_client_folder_layout(
+    gen_random_uuid(),proposed_id,explicit_revision,'STATE_CITY_ADDRESS');
+  exception when insufficient_privilege then denied:=true;end;
+  if not denied then raise exception 'Invalid current session changed client folder layout';end if;
+ end loop;
+
+ perform set_config('request.jwt.claims',jsonb_build_object(
+  'sub',admin1,'session_id',admin1,
+  'app_metadata',jsonb_build_object('role','ADMIN','organization_id',org1))::text,true);
+ execute 'reset role';
+ update private.account_work_access set active=false
+  where organization_id=org1 and user_id=admin1;
+ execute 'set local role authenticated';
+ denied:=false;
+ begin perform public.admin_get_client_folder_layout(proposed_id);
+ exception when insufficient_privilege then denied:=true;end;
+ if not denied then raise exception 'Inactive Admin work access read client folder layout';end if;
+ denied:=false;
+ begin perform public.admin_set_client_folder_layout(
+  gen_random_uuid(),proposed_id,explicit_revision,'STATE_CITY_ADDRESS');
+ exception when insufficient_privilege then denied:=true;end;
+ if not denied then raise exception 'Inactive Admin work access changed client folder layout';end if;
+ execute 'reset role';
+ update private.account_work_access set active=true
+  where organization_id=org1 and user_id=admin1;
+ execute 'set local role authenticated';
+ proof_replay:=public.admin_get_client_folder_layout(proposed_id);
+ if proof_replay->>'layout' is distinct from 'ADDRESS_WORK_ORDER'
+   or proof_replay->>'revision' is distinct from explicit_revision::text
+ then raise exception 'Restored Admin authority or preserved layout incorrect';end if;
 
  -- Even a legitimate Admin must never be able to activate or pause a root.
  if has_function_privilege('authenticated',
