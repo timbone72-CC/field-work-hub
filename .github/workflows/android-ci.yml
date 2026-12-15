@@ -6,6 +6,10 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,14 +17,88 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Check Android verification scope
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+
+          def reusable(event, changes, evidence, base):
+              # Start with positively identified non-Android inputs only.
+              safe = {"docs/ROADMAP.md", "dashboard/styles.css"}
+              return (
+                  event == "pull_request"
+                  and bool(changes)
+                  and all(status == "M" and path in safe for status, path in changes)
+                  and any(
+                      run.get("head_sha") == base
+                      and run.get("head_branch") == "main"
+                      and run.get("event") == "push"
+                      and run.get("status") == "completed"
+                      and run.get("conclusion") == "success"
+                      and run.get("path") == ".github/workflows/android-ci.yml"
+                      for run in evidence
+                  )
+              )
+
+          def main():
+              full = True
+              try:
+                  event = os.environ["GITHUB_EVENT_NAME"]
+                  base, head = os.environ["PR_BASE"], os.environ["PR_HEAD"]
+                  if event == "pull_request" and all(
+                      re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)
+                  ):
+                      subprocess.run(["git", "merge-base", "--is-ancestor", base, head], check=True)
+                      actual = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                      if actual != head:
+                          raise ValueError("Checkout differs from PR head")
+                      raw = subprocess.check_output(
+                          ["git", "diff", "--name-status", "-z", "--no-renames", base, head]
+                      ).decode("utf-8").rstrip("\0")
+                      fields = raw.split("\0") if raw else []
+                      if len(fields) % 2:
+                          raise ValueError("Incomplete change set")
+                      changes = list(zip(fields[::2], fields[1::2]))
+                      response = json.loads(subprocess.check_output([
+                          "gh", "api",
+                          f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/android-ci.yml/runs"
+                          f"?head_sha={base}&event=push&branch=main&status=success&per_page=100",
+                      ], text=True))
+                      runs = response["workflow_runs"]
+                      full = not reusable(event, changes, runs, base)
+                      if not full:
+                          print(f"Reusing successful full Android main-push verification at {base}; "
+                                "only approved documentation/presentation inputs changed.")
+              except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+                  print(f"Evidence unavailable or ambiguous; run full Android verification: {exc}")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print(f"run_full={'true' if full else 'false'}", file=output)
+
+          if __name__ == "__main__":
+              main()
+          PY
+      - name: Verify Android scope decision
+        run: python3 -m unittest discover -s tests/ci -p 'test_android_ci_scope.py' -v
       - uses: actions/setup-java@v5
+        if: steps.scope.outputs.run_full != 'false'
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.scope.outputs.run_full != 'false'
         with:
           gradle-version: '9.6.0'
       - name: Reject client secrets and test-account PII
+        if: steps.scope.outputs.run_full != 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -33,6 +111,7 @@ jobs:
             exit 1
           fi
       - name: Verify contractor receipt and reassignment consent paths
+        if: steps.scope.outputs.run_full != 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -42,10 +121,13 @@ jobs:
           grep -q 'Decline Reassignment' app/src/main/java/com/inandout/fieldphotoprep/team/internal/MainActivity.java
           grep -q 'Assignment receipt: Confirmed' app/src/main/java/com/inandout/fieldphotoprep/team/internal/MainActivity.java
       - name: Run complete Android JVM tests
+        if: steps.scope.outputs.run_full != 'false'
         run: gradle :app:testDebugUnitTest
       - name: Build internal Team APK
+        if: steps.scope.outputs.run_full != 'false'
         run: gradle :app:assembleDebug
       - name: Verify additive Room v1 through v6 schema exports
+        if: steps.scope.outputs.run_full != 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -69,6 +151,7 @@ jobs:
           print('ROOM4_EXPORT_END')
           PY
       - name: Verify Team client identity and network permission
+        if: steps.scope.outputs.run_full != 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -89,6 +172,7 @@ jobs:
           grep -q "android.permission.REQUEST_INSTALL_PACKAGES" apk-permissions.txt
           unzip -Z1 "${APK}" | grep -q 'res/xml/internal_update_paths.xml' || grep -q 'internal_update_paths' app/src/main/AndroidManifest.xml
       - name: Verify stable Team test APK signer
+        if: steps.scope.outputs.run_full != 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -115,41 +199,50 @@ jobs:
               sys.exit(1)
           PY
       - name: Freeze candidate identity and APK
+        if: steps.scope.outputs.run_full != 'false'
         run: python3 ci/write_phase5_artifact_identity.py candidate
       - name: Validate operator-only release helper
+        if: steps.scope.outputs.run_full != 'false'
         shell: bash
         run: |
           set -euo pipefail
           bash -n ci/publish_internal_update.sh
           python3 -m py_compile ci/verify_internal_release.py
       - name: Verify bounded internal release file matches frozen candidate bytes
+        if: steps.scope.outputs.run_full != 'false'
         shell: bash
         run: |
           set -euo pipefail
           python3 ci/verify_internal_release.py phase5-artifacts/candidate/identity.json phase5-artifacts/internal-release/Field-Work-Hub-Internal.apk
       - name: Upload verified direct-release APK artifact
+        if: steps.scope.outputs.run_full != 'false'
         uses: actions/upload-artifact@v4
         with:
           name: field-work-hub-internal-direct-release
           path: phase5-artifacts/internal-release/
           if-no-files-found: error
       - name: Upload FWH Phase 5 transfer contractor APK
+        if: steps.scope.outputs.run_full != 'false'
         uses: actions/upload-artifact@v4
         with:
           name: field-work-hub-phase5-apk
           path: phase5-artifacts/candidate/
           if-no-files-found: error
       - name: Build evidence-preserving recovery APK
+        if: steps.scope.outputs.run_full != 'false'
         run: gradle :app:assembleDebug -PfwhRecovery
       - name: Verify and freeze recovery identity
+        if: steps.scope.outputs.run_full != 'false'
         run: python3 ci/write_phase5_artifact_identity.py recovery
       - name: Upload evidence-preserving recovery APK
+        if: steps.scope.outputs.run_full != 'false'
         uses: actions/upload-artifact@v4
         with:
           name: field-work-hub-phase5-recovery-apk
           path: phase5-artifacts/recovery/
           if-no-files-found: error
       - name: Upload versioned Room schemas
+        if: steps.scope.outputs.run_full != 'false'
         uses: actions/upload-artifact@v4
         with:
           name: field-work-hub-room-schemas
