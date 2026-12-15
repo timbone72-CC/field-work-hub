@@ -111,6 +111,27 @@ jobs:
               with urllib.request.urlopen(request, timeout=30) as response:
                   return json.loads(response.read().decode("utf-8"))
 
+          # One owner-comment verifier for both existing completion exceptions and
+          # Level 3 merge consent. GitHub account identity is not proof of a human
+          # action when the account's credentials are shared with automation.
+          def owner_approved(marker):
+              owner = pr["base"]["repo"]["owner"]["login"]
+              page = 1
+              while True:
+                  comments = github_json(f"https://api.github.com/repos/{repository}/issues/{number}/comments?per_page=100&page={page}")
+                  if any(c.get("user", {}).get("login") == owner
+                         and c.get("author_association") == "OWNER"
+                         and marker in (c.get("body") or "").splitlines() for c in comments):
+                      return True
+                  if len(comments) < 100:
+                      return False
+                  page += 1
+
+          if level == "Level 3" and approval == "APPROVED":
+              marker = f"APPROVE LEVEL 3 MERGE #{number} {pr['head']['sha']}"
+              if not owner_approved(marker):
+                  errors.append("Repository-owner approval required on exact head: " + marker)
+
           scope_key = values.get("Scope key")
           if scope_key:
               page = 1
@@ -166,6 +187,66 @@ jobs:
               if len(files) < 100:
                   break
               page += 1
+
+          # Keep approval for trust changes and structural feature/test removals
+          # in the existing Level 3 gate, rather than adding another check.
+          def protected_path(path):
+              return (path.startswith(("app/src/main/", "app/src/test/",
+                                       "app/src/androidTest/", "dashboard/",
+                                       "supabase/", "tests/", "ci/",
+                                       ".github/workflows/"))
+                      or path in {"app/build.gradle", "build.gradle", "settings.gradle",
+                                  "gradle.properties", "AGENTS.md", "GOVERNANCE.md",
+                                  "PROJECT_PROFILE.md", "RULE_INDEX.md",
+                                  "CHANGE_CONTROL_CONTRACT.md", "TESTING_CONTRACT.md",
+                                  "INTEGRATION_CONTRACT.md", "docs/ROADMAP.md"})
+
+          def protected_removal(item):
+              return (item.get("status") in {"removed", "renamed"}
+                      and protected_path(item.get("previous_filename") or item["filename"]))
+
+          def coverage_loss(item):
+              path = item["filename"]
+              if not path.startswith(("tests/", "app/src/test/", "app/src/androidTest/")):
+                  return False
+              if protected_removal(item):
+                  return True
+              if not item.get("deletions"):
+                  return False
+              patch = (item.get("patch") or "").splitlines()
+              removed = [line[1:] for line in patch if line.startswith("-") and not line.startswith("---")]
+              added = [line[1:] for line in patch if line.startswith("+") and not line.startswith("+++")]
+              if len(removed) != item["deletions"] or len(added) != item.get("additions", 0):
+                  return True
+              def named_cases(lines):
+                  cases = set()
+                  for line in lines:
+                      match = re.match(r"\s*(?:async\s+)?def\s+(test_\w+)\s*\(", line)
+                      if match:
+                          cases.add(("python", match.group(1)))
+                      match = re.match(r"""\s*(?:await\s+)?(?:test|it)\(\s*(['"])(.*?)\1""", line)
+                      if match:
+                          cases.add(("javascript", match.group(2)))
+                  return cases
+              def annotations(lines):
+                  return sum(bool(re.match(r"\s*@(?:org\.junit\.)?Test\b", line)) for line in lines)
+              return bool(named_cases(removed) - named_cases(added)) or annotations(removed) > annotations(added)
+
+          # Narrow structural checks are not a proof that every behavioral
+          # regression is covered by tests. Ordinary test additions remain routine.
+          assert protected_removal({"filename": "dashboard/recovery.js", "status": "removed"})
+          assert protected_removal({"filename": "notes.txt", "previous_filename": "tests/example.py", "status": "renamed"})
+          assert not protected_removal({"filename": "docs/old-note.md", "status": "removed"})
+          assert coverage_loss({"filename": "tests/example.py", "status": "modified",
+                                "deletions": 1, "additions": 0, "patch": "-def test_recovery():"})
+          assert not coverage_loss({"filename": "tests/example.py", "status": "modified",
+                                    "deletions": 0, "additions": 1, "patch": "+def test_recovery():"})
+          if level != "Level 3":
+              if any(path.startswith(".github/workflows/") for path in changed_files):
+                  errors.append("Workflow trust and required CI changes require Level 3 governance.")
+              for item in file_changes:
+                  if protected_removal(item) or coverage_loss(item):
+                      errors.append("Protected file or test coverage removal requires Level 3 review: " + item["filename"])
 
           # Compact FWH v1 business handoff. No new test/approval framework.
           # Core scope, rollback, approval and verification fields above still apply.
@@ -257,10 +338,31 @@ jobs:
                       errors.append("Use NONE, milestone: NEW: specific unproven behavior, "
                                     "or milestone: INVALIDATED: scenario; Prior evidence: reference; "
                                     "Changed boundary: concrete change or contradiction.")
+          # Shared verification maintenance is not a business construction task.
+          # The narrow path set cannot include product source, migrations, release
+          # helpers or feature tests. It still requires ordinary milestone metadata,
+          # explicit Level 3 approval and all four required checks.
+          def shared_ci_path(path):
+              return (path.startswith((".github/workflows/", "tests/ci/"))
+                      or path in {".github/pull_request_template.md", "GOVERNANCE.md",
+                                  "TESTING_CONTRACT.md", "docs/ROADMAP.md"})
+          platform_maintenance = (touches_runtime and feature_match is not None
+                                  and feature_match.group(1) == "FWH-PLATFORM"
+                                  and field_value("Construction task") == "N/A"
+                                  and level == "Level 3"
+                                  and all(shared_ci_path(path) for path in changed_files)
+                                  and all(shared_ci_path(item.get("previous_filename") or item["filename"])
+                                          for item in file_changes))
+          assert shared_ci_path("tests/ci/test_governance_completion.py")
+          assert not shared_ci_path("dashboard/app.js")
+          assert not shared_ci_path("supabase/migrations/change.sql")
+          assert not shared_ci_path("tests/dashboard/job-workspace.test.js")
+
           # Exactly one business construction task is selected on trusted main.
           # Read the PR base SHA rather than executing or trusting fork code.
-          # Safety incident and governance-only work retain their existing paths.
-          if touches_runtime and not is_safety:
+          # Safety incidents and narrow shared verification maintenance retain
+          # their own authorized boundaries.
+          if touches_runtime and not is_safety and not platform_maintenance:
               task_id = field_value("Construction task")
               if not task_id:
                   errors.append("Business runtime PR must name Construction task from docs/ROADMAP.md.")
@@ -377,18 +479,8 @@ jobs:
               if not exception or not re.fullmatch(r"NECESSARY: \S.*; Remove when: \S.*", exception):
                   errors.append("Use Completion exception: NECESSARY: reason; Remove when: condition.")
               else:
-                  owner = pr["base"]["repo"]["owner"]["login"]
                   marker = f"APPROVE COMPLETION EXCEPTION #{number} {pr['head']['sha']}"
-                  page = 1
-                  while True:
-                      comments = github_json(f"https://api.github.com/repos/{repository}/issues/{number}/comments?per_page=100&page={page}")
-                      if any(c.get("user", {}).get("login") == owner and c.get("author_association") == "OWNER"
-                             and marker in (c.get("body") or "").splitlines() for c in comments):
-                          approved = True
-                          break
-                      if len(comments) < 100:
-                          break
-                      page += 1
+                  approved = owner_approved(marker)
                   if not approved:
                       errors.append("Independent repository-owner approval required on exact head: " + marker)
               if not approved:
