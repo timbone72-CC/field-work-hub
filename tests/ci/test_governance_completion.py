@@ -174,6 +174,46 @@ class CompletionGovernance(unittest.TestCase):
                                     comments=comments)[0])
         self.assertFalse(self.check(body=body, filename=".github/workflows/android-ci.yml")[0])
 
+    def test_health_delivery_maintenance_is_exact_and_level3(self):
+        body = (BODY.replace("completion-check-example", "fwh-health-batch-2")
+                .replace("Level 2", "Level 3")
+                .replace("Affected surfaces: Android", "Affected surfaces: Supabase delivery")
+                .replace("Level 3 merge approval: N/A", "Level 3 merge approval: APPROVED")
+                .replace("Construction task: 5E-T02", "Construction task: N/A")
+                .replace("FWH-F05 / FWH-AC2", "FWH-PLATFORM / FWH-AC1")
+                .replace("Finish the normal guarded cleanup feature",
+                         "Preserve FWH-F04 delivery while retiring completed TEST pins"))
+        comments = [{"user": {"login": "owner"}, "author_association": "OWNER",
+                     "body": f"APPROVE LEVEL 3 MERGE #123 {HEAD}"}]
+        files = [
+            {"filename": name, "status": "modified", "additions": 0,
+             "deletions": 1, "patch": "-obsolete"}
+            for name in ("supabase/functions/client-delivery/index.ts",
+                         "tests/functions/client-delivery-hosted-cutover-off.test.mjs")
+        ]
+        self.assertTrue(self.check(body=body, file_changes=files, comments=comments)[0])
+        self.assertFalse(self.check(body=body, file_changes=files)[0])
+        self.assertFalse(self.check(body=body.replace("fwh-health-batch-2", "unrelated"),
+                                    file_changes=files, comments=comments)[0])
+        self.assertFalse(self.check(body=body.replace("Work lane: FINISH", "Work lane: ACTIVATE"),
+                                    file_changes=files, comments=comments)[0])
+        self.assertFalse(self.check(body=body, file_changes=files[:1], comments=comments)[0])
+        for extra in ("supabase/migrations/change.sql", "dashboard/app.js",
+                      "supabase/functions/client-delivery/handler.mjs"):
+            self.assertFalse(self.check(body=body, comments=comments, file_changes=files + [
+                {"filename": extra, "status": "modified", "additions": 1,
+                 "deletions": 0, "patch": "+unrelated"}])[0])
+        self.assertFalse(self.check(body=body, comments=comments, file_changes=[
+            {**files[0], "status": "renamed", "previous_filename": "dashboard/app.js"},
+            files[1]])[0])
+        self.assertFalse(self.check(body=body, comments=comments, file_changes=files,
+                                    author="contributor")[0])
+        self.assertFalse(self.check(body=body, comments=comments, file_changes=files,
+                                    head_repo="contributor/fwh")[0])
+        self.assertFalse(self.check(body=body.replace("Level 3", "Level 2").replace(
+            "Level 2 merge approval: APPROVED", "Level 3 merge approval: N/A"),
+                                    file_changes=files, comments=comments)[0])
+
     def test_ci_runs_full_suites_on_pr_and_main_only(self):
         workflows = Path(".github/workflows")
         for name in ("android-ci.yml", "dashboard-ci.yml", "database-ci.yml"):
