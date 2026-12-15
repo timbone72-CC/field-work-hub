@@ -97,6 +97,16 @@ class CompletionGovernance(unittest.TestCase):
                          "author_association": "OWNER", "body": marker.replace(HEAD, BASE)}])[0])
         self.assertTrue(self.check(line, body, comments=[{"user": {"login": "owner"},
                         "author_association": "OWNER", "body": marker}])[0])
+        receipt = body.replace("## Evidence",
+                               f"- Completion exception approved head: {HEAD}\n"
+                               "- Completion exception approval evidence: CHAT: 2026-12-15 operator approved the necessary exception\n\n"
+                               "## Evidence")
+        self.assertTrue(self.check(line, receipt)[0])
+        self.assertFalse(self.check(line, receipt.replace(HEAD, BASE))[0])
+        self.assertFalse(self.check(line, receipt.replace("CHAT:", "UNKNOWN:"))[0])
+        self.assertFalse(self.check(line, receipt, author="contributor")[0])
+        self.assertFalse(self.check(line, receipt, head_repo="contributor/fwh")[0])
+        self.assertFalse(self.check(line, receipt.replace("Completion exception approval evidence", "Level 3 approval evidence"))[0])
 
     def test_level3_approval_is_exact_head_and_owner(self):
         body = BODY.replace("Level 2", "Level 3").replace(
@@ -128,14 +138,20 @@ class CompletionGovernance(unittest.TestCase):
         checker_body = receipt.replace("Affected surfaces: Android",
                                        "Affected surfaces: GitHub Actions")
         checker = ".github/workflows/governance-check.yml"
-        self.assertFalse(self.check(body=checker_body, filename=checker)[0])
+        self.assertTrue(self.check(body=checker_body, filename=checker)[0])
+        self.assertFalse(self.check(body=checker_body.replace(HEAD, BASE), filename=checker)[0])
+        self.assertFalse(self.check(body=checker_body, filename=checker, author="contributor")[0])
+        self.assertFalse(self.check(body=checker_body, filename=checker, head_repo="contributor/fwh")[0])
         owner = {"user": {"login": "owner"}, "author_association": "OWNER",
                  "body": f"APPROVE LEVEL 3 MERGE #123 {HEAD}"}
         self.assertTrue(self.check(body=checker_body, filename=checker, comments=[owner])[0])
-        self.assertFalse(self.check(body=checker_body, file_changes=[
-            {"filename": "notes.yml", "previous_filename": checker,
-             "status": "renamed", "additions": 0, "deletions": 0}
-        ])[0])
+        renamed_checker = [{"filename": "notes.yml", "previous_filename": checker,
+                            "status": "renamed", "additions": 0, "deletions": 0}]
+        self.assertTrue(self.check(body=checker_body, file_changes=renamed_checker)[0])
+        self.assertFalse(self.check(body=checker_body.replace(HEAD, BASE), file_changes=renamed_checker)[0])
+        self.assertFalse(self.check(body=checker_body.replace("Level 3", "Level 2")
+                                    .replace("Level 2 merge approval: APPROVED", "Level 3 merge approval: N/A"),
+                                    file_changes=renamed_checker)[0])
 
     def test_protected_removal_requires_review(self):
         for item in [
