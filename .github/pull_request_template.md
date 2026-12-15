@@ -11,13 +11,13 @@
 - Rollback point: <!-- Exact known-good SHA -->
 - Verification boundary: <!-- Focused/full CI, doc review, relevant device/provider gate -->
 - Level 3 merge approval: <!-- N/A for L1/L2; PENDING or APPROVED for L3 only -->
-<!-- Routine Level 3 owner-originated chat approval: record Level 3 approved head: FULL_SHA and Level 3 approval evidence: CHAT: YYYY-MM-DD actual decision and authorized scope. Direct owner comment remains required for trusted-checker changes and external PRs. Never fabricate consent. -->
+<!-- Level 3 owner-originated chat approval, including checker changes: record Level 3 approved head: FULL_SHA and Level 3 approval evidence: CHAT: YYYY-MM-DD actual decision and authorized scope. Do not trust external PR bodies as consent; use an owner-originated PR for chat approval. Never fabricate consent. -->
 - Construction task: <!-- Business-runtime work: exactly the current selected task ID from docs/ROADMAP.md, e.g. 5D-T02; non-business/docs-only: N/A -->
 - Feature / milestone: <!-- Runtime only: FWH-F04 / FWH-AC1; shared: FWH-PLATFORM / FWH-AC#; incident: FWH-SAFETY; docs-only: N/A -->
 - Work lane: <!-- Runtime only: FINISH | ACTIVATE | ACCEPT | RELEASE | SAFETY; docs-only: GOVERNANCE -->
 - Business outcome: <!-- Runtime: concrete feature progress; ACTIVATE names switch in existing External systems changed/rollback; ACCEPT/RELEASE cite evidence in existing Evidence section; SAFETY includes linked issue. Docs: N/A -->
 - New physical/provider evidence: <!-- NONE | FWH-AC#: NEW: specific unproven behavior | FWH-AC#: INVALIDATED: scenario; Prior evidence: reference; Changed boundary: concrete change -->
-<!-- Only when applicable: Completion exception: NECESSARY: reason; Remove when: condition; independent exact-head owner comment. Task closure: Activation evidence and Acceptance evidence name closing IDs and cite the existing record. Advancing past BLOCKED task: Construction blocker and Resume condition. -->
+<!-- Only when applicable: Completion exception: NECESSARY: reason; Remove when: condition; explicit exception consent: Completion exception approved head: FULL_SHA and Completion exception approval evidence: CHAT: YYYY-MM-DD actual decision and exception scope (or direct exact-head owner comment). Task closure: Activation evidence and Acceptance evidence name closing IDs and cite the existing record. Advancing past BLOCKED task: Construction blocker and Resume condition. -->
 
 ## Summary
 
