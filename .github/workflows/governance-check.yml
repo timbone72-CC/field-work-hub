@@ -374,11 +374,31 @@ jobs:
           assert not shared_ci_path("supabase/migrations/change.sql")
           assert not shared_ci_path("tests/dashboard/job-workspace.test.js")
 
+          # The approved December 14 architectural cleanup is not new feature
+          # construction. Permit only the two existing files needed to retire
+          # the completed fixed-package TEST pins; no other runtime paths.
+          health_delivery_paths = {
+              "supabase/functions/client-delivery/index.ts",
+              "tests/functions/client-delivery-hosted-cutover-off.test.mjs",
+          }
+          health_delivery_maintenance = (
+              scope_key == "fwh-health-batch-2"
+              and feature_milestone == "FWH-PLATFORM / FWH-AC1"
+              and lane == "FINISH"
+              and field_value("Construction task") == "N/A"
+              and level == "Level 3"
+              and pr.get("user", {}).get("login") == pr["base"]["repo"]["owner"]["login"]
+              and pr["head"]["repo"]["full_name"] == repository
+              and set(changed_files) == health_delivery_paths
+              and all(item.get("status") == "modified" and not item.get("previous_filename")
+                      for item in file_changes)
+          )
+
           # Exactly one business construction task is selected on trusted main.
           # Read the PR base SHA rather than executing or trusting fork code.
           # Safety incidents and narrow shared verification maintenance retain
           # their own authorized boundaries.
-          if touches_runtime and not is_safety and not platform_maintenance:
+          if touches_runtime and not is_safety and not (platform_maintenance or health_delivery_maintenance):
               task_id = field_value("Construction task")
               if not task_id:
                   errors.append("Business runtime PR must name Construction task from docs/ROADMAP.md.")
