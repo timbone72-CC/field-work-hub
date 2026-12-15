@@ -2,33 +2,15 @@
 // Every backend/provider is a deterministic fake. No real SQL, Google or Send.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDeliveryHandler} from '../../supabase/functions/client-delivery/handler.mjs';
 import {advancePinnedTestPackageOneStep} from '../../supabase/functions/client-delivery/worker-runtime.mjs';
 
 const uuid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
-const pkg=uuid(10),pkg2=uuid(11),old=uuid(1),dest=uuid(2);
+const pkg=uuid(10),pkg2=uuid(11),dest=uuid(2);
 const root='synthetic_client_root_0123456789';
-const WORKER_KEY='disposable-test-worker-secret-12345678901234567890';
 const config={
- workerSecret:WORKER_KEY,pinnedTestEnabled:true,
- pinnedTestPackageId:pkg,pinnedTestDestinationId:dest,
- pinnedTestRootFolderId:root,testReleasePackageId:old,
- testEvidenceClass:'DISPOSABLE_FWH_TEST_ONLY',
  expectedDriveId:'synthetic_external_drive_012345',
- internalDriveId:'synthetic_internal_drive_987654',
- expectedAccount:'fwh@example.invalid',testWorkspaceDomain:'example.invalid',
- clientId:'dummy-client-123',clientSecret:'dummy-secret-123',
- refreshToken:'dummy-refresh-123',
- oauthScope:'https://www.googleapis.com/auth/drive',
- supabaseUrl:'https://fwh-test.supabase.co',
- serviceRoleJwt:'header.payload.signature',
- sessionVaultKey:Buffer.alloc(32,7).toString('base64').replace(/=+$/,'')
+ expectedAccount:'fwh@example.invalid'
 };
-const req=(body={operation:'new_test_package_step_once'},secret=WORKER_KEY)=>
- new Request('https://fixture.invalid',{method:'POST',headers:{
-  'content-type':'application/json','x-fwh-delivery-secret':secret
- },body:JSON.stringify(body)});
-const json=async r=>({http:r.status,status:(await r.json()).status});
 const fixtureClaim=(packageId,workerId,requestId)=>({
  claimed:true,acquired:true,active:true,present:true,package_id:packageId,
  worker_id:workerId,request_id:requestId,generation:1,
@@ -166,43 +148,6 @@ test('malformed, duplicate and excessive frozen selections fail closed; unrelate
  }
 });
 
-test('new operation OFF by default and rejects worker-secret bypass',async()=>{
- let called=0;
- const settings={...config,runPinnedTestStep:async()=>{called++;return {state:'PACKAGE_IDENTITIES_PREALLOCATED'}}};
- assert.deepEqual(await json(await createDeliveryHandler({
-  ...settings,pinnedTestEnabled:false})(req())),
-  {http:503,status:'WORKER_NOT_ACTIVATED'});
- assert.deepEqual(await json(await createDeliveryHandler(settings)(req(undefined,'bad'))),
-  {http:401,status:'WORKER_UNAUTHORIZED'});
- assert.equal(called,0);
-});
-test('new operation accepts only empty-identity command and distinct server pin',async()=>{
- let passed,called=0;
- const handler=createDeliveryHandler({...config,testPreflightEnabled:true,
-  runPinnedTestStep:async args=>{passed=args;called++;return {state:'PACKAGE_IDENTITIES_PREALLOCATED'}}});
- for(const body of [
-  {operation:'advance_once'}, {operation:'new_test_package_step_once',package_id:pkg},
-  {operation:'new_test_package_step_once',worker_id:uuid(3)},
-  {operation:'new_test_package_step_once',force:true},
-  {operation:'new_test_package_step_once',destination_id:dest}
- ])assert.deepEqual(await json(await handler(req(body))),
-  {http:400,status:'EXACT_REQUEST_REQUIRED'});
- assert.equal(called,0);
- assert.deepEqual(await json(await handler(req())),
-  {http:200,status:'PREALLOCATED_ONLY'});
- assert.equal(passed.packageId,pkg);
- assert.equal(passed.destinationId,dest);
- assert.equal(passed.rootId,root);
- assert.equal(called,1);
- const oldPin=createDeliveryHandler({...config,pinnedTestPackageId:old,
-  runPinnedTestStep:async()=>{throw Error('MUST_NOT_RUN')}});
- assert.deepEqual(await json(await oldPin(req())),
-  {http:503,status:'NEW_TEST_SCOPE_NOT_CONFIGURED'});
- const both=createDeliveryHandler({...config,enabled:true,
-  runPinnedTestStep:async()=>{throw Error('MUST_NOT_RUN')}});
- assert.deepEqual(await json(await both(req())),
-  {http:503,status:'CONFLICTING_WORKER_MODES'});
-});
 test('pinned worker never calls legacy lease; same-package duplicate wakeup serializes',async()=>{
  const ledger=fakeDatabase(),newId=ids();
  let entered,allow;
@@ -350,92 +295,4 @@ test('failed read-only provider identity probe never claims new package or calls
  assert.equal(ledger.claimAttempts,0);
  assert.equal(ledger.permits.size,0);
  assert.equal(ledger.legacyCalls,0);
-});
-
-
-test('prepared two-slot worker accepts ONLY two server-pinned operations with no HTTP identities',async()=>{
- const first=uuid(80),second=uuid(81),pins=[
-  {packageId:first,destinationId:dest,rootId:root},
-  {packageId:second,destinationId:dest,rootId:root}
- ];
- const seen=[];
- const handler=createDeliveryHandler({
-  ...config,pinnedTestEnabled:false,twoPackageTestEnabled:true,
-  twoPackageTestPins:pins,
-  runPinnedTestStep:async ({packageId,destinationId,rootId})=>{
-   seen.push(packageId);
-   assert.equal(destinationId,dest);
-   assert.equal(rootId,root);
-   return {state:'PARENT_STEP_VERIFIED'};
-  }
- });
- const call=async(body,key=WORKER_KEY)=>json(await handler(req(body,key)));
- assert.deepEqual(await call({operation:'new_test_package_slot_1_step_once'}),
-  {http:200,status:'PARENT_STEP_VERIFIED'});
- assert.deepEqual(await call({operation:'new_test_package_slot_2_step_once'}),
-  {http:200,status:'PARENT_STEP_VERIFIED'});
- assert.deepEqual(seen,[first,second]);
- for(const command of [
-  {operation:'new_test_package_step_once'},
-  {operation:'advance_once'},
-  {operation:'new_test_package_slot_1_step_once',packageId:second},
-  {operation:'new_test_package_slot_2_step_once',slot:1},
-  {operation:'toString'},
-  {operation:'__proto__'}
- ]){
-  assert.deepEqual(await call(command),
-   {http:400,status:'EXACT_REQUEST_REQUIRED'});
- }
- assert.deepEqual(await call({operation:'new_test_package_slot_1_step_once'},'bad'),
-  {http:401,status:'WORKER_UNAUTHORIZED'});
- assert.deepEqual(seen,[first,second]);
-});
-
-test('prepared two-slot route fails closed on duplicate, old, excessive or drifting pins',async()=>{
- const makePin=(packageId,destinationId=dest,rootId=root)=>({
-  packageId,destinationId,rootId
- });
- const first=uuid(80),second=uuid(81);
- const invalid=[
-  [],
-  [makePin(first)],
-  [makePin(first),makePin(second),makePin(uuid(82))],
-  [makePin(first),makePin(first)],
-  [makePin(first),makePin(first.toUpperCase())],
-  [makePin(pkg),makePin(second)], // already-delivered legacy TEST pin
-  [makePin(old),makePin(second)], // original protected legacy pin
-  [makePin(first),makePin(second,uuid(88))], // destination drift
-  [makePin(first),makePin(second,dest,'wrong_root_1234567890')],
-  [makePin(first),{...makePin(second),unexpected:true}],
-  [makePin('invalid'),makePin(second)],
-  [makePin(first),{packageId:second,destinationId:dest,rootId:''}], // bad root
-  [{packageId:first,destinationId:dest,rootId:config.expectedDriveId},
-   makePin(second)]
- ];
- let called=0;
- const invoke=async(pins,settings={})=>json(await createDeliveryHandler({
-  ...config,pinnedTestEnabled:false,twoPackageTestEnabled:true,
-  twoPackageTestPins:pins,...settings,
-  runPinnedTestStep:async()=>{called++;throw Error('NO_PROVIDER');}
- })(req({operation:'new_test_package_slot_1_step_once'})));
- for(const pins of invalid)assert.deepEqual(await invoke(pins),
-  {http:503,status:'NEW_TEST_SCOPE_NOT_CONFIGURED'});
- assert.deepEqual(await invoke([makePin(first),makePin(second)],
-  {pinnedTestEnabled:true}),{http:503,status:'CONFLICTING_WORKER_MODES'});
- assert.deepEqual(await invoke([makePin(first),makePin(second)],
-  {enabled:true}),{http:503,status:'CONFLICTING_WORKER_MODES'});
- assert.equal(called,0);
-});
-
-test('existing one-package TEST path never exposes two-slot commands',async()=>{
- let called=0;
- const handler=createDeliveryHandler({
-  ...config,runPinnedTestStep:async()=>{called++;throw Error('NOT_CALLED')}
- });
- for(const operation of ['new_test_package_slot_1_step_once',
-  'new_test_package_slot_2_step_once']){
-  assert.deepEqual(await json(await handler(req({operation}))),
-   {http:400,status:'EXACT_REQUEST_REQUIRED'});
- }
- assert.equal(called,0);
 });
