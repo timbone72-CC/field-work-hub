@@ -454,7 +454,9 @@ jobs:
                                   errors.append("Issue 149 health work must retain the exact incident scope.")
                               migrations = [item for item in file_changes
                                             if item["filename"].startswith("supabase/migrations/")]
-                              if (len(migrations) > 1 or any(item["status"] != "added" for item in migrations)
+                              if (len(migrations) > 1 or any(item["status"] != "added"
+                                      or not re.fullmatch(r"supabase/migrations/\d{14}_[A-Za-z0-9_]+\.sql", item["filename"])
+                                      for item in migrations)
                                       or (migrations and "tests/supabase/phase_5_client_destination_proposal_gate.sql"
                                           not in changed_files)):
                                   errors.append("Issue 149 requires one additive migration with its existing regression; preserve history.")
