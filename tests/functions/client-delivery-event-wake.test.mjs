@@ -40,6 +40,10 @@ test('malformed credentials and caller-selected package cannot consume or run wo
  for(const input of [{ticket:'invalid'},{token:''},{token:'a'.repeat(65)},
   {token:'A'.repeat(64)}])assert.equal((await handler(request(input))).status,401);
  assert.equal((await handler(request({body:{operation:'advance_queued_package_once',package_id:TICKET}}))).status,400);
+ for(const operation of ['new_test_package_step_once','new_test_package_slot_1_step_once',
+  'new_test_package_slot_2_step_once']){
+  assert.equal((await handler(request({body:{operation}}))).status,400);
+ }
  assert.equal(network,0);assert.equal(steps,0);
 });
 test('valid one-use admission runs exactly one existing step; replay cannot reach provider',async()=>{
@@ -72,7 +76,7 @@ test('denied, expired or unconfirmed admission cannot run a provider step',async
  assert.equal((await handler(request())).status,503);assert.equal(steps,0);
 });
 test('conflicting worker modes deny before ticket consumption',async()=>{
- for(const mode of ['enabled','pinnedTestEnabled','twoPackageTestEnabled','testRecoveryEnabled','testPreflightEnabled']){
+ for(const mode of ['enabled','testRecoveryEnabled','testPreflightEnabled']){
   let network=0;
   const handler=createDeliveryHandler({...BASE,[mode]:true,
    fetcher:async()=>{network++;throw Error('forbidden');}});

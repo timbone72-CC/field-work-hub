@@ -1,8 +1,8 @@
 // PRIVATE backend-only, default OFF. No browser CORS or client-triggered Send.
 // When explicitly activated with the dedicated worker secret and a live fenced
 // server lease, source-only continuation can make ONE guarded provider step.
-// Hosted TEST delivery remains OFF until independently approved backend,
-// SQL-dispatch and scheduler activation; cleanup has a separate owner.
+// The server-selected TEST queue is independently gated; cleanup has a
+// separate owner. Legacy and historical recovery modes remain disabled in index.ts.
 import {createWorkspaceTokenProvider} from './workspace-oauth.mjs';
 import {createDriveClient,DriveUncertain} from './drive-client.mjs';
 import {createServiceLedger} from './service-ledger.mjs';
@@ -14,8 +14,7 @@ import {advanceTrustedDeliveryOneStep,prepareTrustedDelivery,continueTrustedDeli
  continueOriginalVerifiedTestToWorkOrderOnce,
  continueOriginalVerifiedTestToPackageOnce,
  continueOriginalVerifiedTestFirstPhotoOnce,
- continueOriginalTestSavedFirstPhotoOnce,
- advancePinnedTestPackageOneStep} from './worker-runtime.mjs';
+ continueOriginalTestSavedFirstPhotoOnce} from './worker-runtime.mjs';
 import {createSessionVault} from './session-vault.mjs';
 import {advanceQueuedPackageOnce} from './queue-wakeup.mjs';
 import {inspectOriginalHeldFirstPhotoSession,
@@ -64,13 +63,7 @@ function sameSecret(x,y){
 }
 export function createDeliveryHandler({
   enabled=false,workerSecret,expectedAccount,expectedDriveId,
-  pinnedTestEnabled=false,pinnedTestPackageId,pinnedTestDestinationId,
-  pinnedTestRootFolderId,
-  // Separate PREPARED two-slot path. Hosted index compiles this OFF; the
-  // only permitted selections are exact server-owned pins, never request IDs.
-  twoPackageTestEnabled=false,twoPackageTestPins=[],
   queueWorkerEnabled=false,eventWakeEnabled=false,runQueueWorkerStep=advanceQueuedPackageOnce,
-  runPinnedTestStep=advancePinnedTestPackageOneStep,
   testPreflightEnabled=false,testRecoveryEnabled=false,
   recoverOriginalTestParent=recoverAndContinueOriginalTestParentOnce,
   reconcileOriginalTestParent=reconcileOriginalAttemptedTestParentOnce,
@@ -105,8 +98,7 @@ export function createDeliveryHandler({
   // FWH-F04: server-selected queued delivery using ONE existing fenced step.
   // No caller IDs, new queue, old singleton dispatch or implicit retry.
   if(queueWorkerEnabled===true){
-    if(enabled===true||pinnedTestEnabled===true||twoPackageTestEnabled===true
-      ||testRecoveryEnabled===true||testPreflightEnabled===true)
+    if(enabled===true||testRecoveryEnabled===true||testPreflightEnabled===true)
       return reply(503,'CONFLICTING_WORKER_MODES');
     let payload;
     try{
@@ -159,96 +151,6 @@ export function createDeliveryHandler({
     }catch(error){
       noteTrustedDeliveryFailure('QUEUE_PACKAGE_STEP',error);
       return reply(503,'QUEUE_STEP_UNVERIFIED');
-    }
-  }
-  // Separate sealed TEST-only operation. It accepts no client-selected IDs,
-  // cannot execute legacy delivery, and requires a verified new-package cutover
-  // in the service-only database before any provider operation can run.
-  if(pinnedTestEnabled===true||twoPackageTestEnabled===true){
-    if(enabled===true||testRecoveryEnabled===true
-      ||(pinnedTestEnabled===true&&twoPackageTestEnabled===true))
-      return reply(503,'CONFLICTING_WORKER_MODES');
-    let body;
-    try{
-      if(request.headers.get('content-type')!=='application/json')
-        return reply(400,'EXACT_REQUEST_REQUIRED');
-      const raw=await request.text();
-      if(raw.length>512)return reply(413,'REQUEST_TOO_LARGE');
-      body=JSON.parse(raw);
-    }catch{return reply(400,'EXACT_REQUEST_REQUIRED');}
-    if(!body||Array.isArray(body)||Object.keys(body).length!==1)
-      return reply(400,'EXACT_REQUEST_REQUIRED');
-    const twoSlots={new_test_package_slot_1_step_once:0,
-      new_test_package_slot_2_step_once:1};
-    const slot=twoPackageTestEnabled===true
-      ? Object.hasOwn(twoSlots,body.operation)?twoSlots[body.operation]:undefined
-      : body.operation==='new_test_package_step_once'?0:undefined;
-    if(slot===undefined)return reply(400,'EXACT_REQUEST_REQUIRED');
-    const pins=twoPackageTestEnabled===true?twoPackageTestPins:[{
-      packageId:pinnedTestPackageId,destinationId:pinnedTestDestinationId,
-      rootId:pinnedTestRootFolderId
-    }];
-    const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-    const driveId=/^[A-Za-z0-9_-]{10,160}$/;
-    if(testEvidenceClass!=='DISPOSABLE_FWH_TEST_ONLY'
-      ||!Array.isArray(pins)
-      ||pins.length!==(twoPackageTestEnabled===true?2:1)
-      ||pins.some(p=>!p||Array.isArray(p)
-         ||Object.keys(p).length!==3
-         ||!uuid.test(p.packageId??'')||!uuid.test(p.destinationId??'')
-         ||!driveId.test(p.rootId??''))
-      ||!uuid.test(testReleasePackageId??'')
-      ||pins.some(p=>p.packageId.toLowerCase()===testReleasePackageId.toLowerCase()
-        ||p.rootId===expectedDriveId||p.rootId===internalDriveId)
-      ||(twoPackageTestEnabled===true&&(
-        pins[0].packageId.toLowerCase()===pins[1].packageId.toLowerCase()
-        ||pins.some(p=>p.packageId.toLowerCase()===
-          (pinnedTestPackageId??'').toLowerCase())
-        ||pins[0].destinationId!==pins[1].destinationId
-        ||pins[0].rootId!==pins[1].rootId))
-      ||!driveId.test(expectedDriveId??'')
-      ||!driveId.test(internalDriveId??'')
-      ||expectedDriveId===internalDriveId
-      ||typeof expectedAccount!=='string'
-      ||!testWorkspaceDomain
-      ||!expectedAccount.toLowerCase().endsWith('@'+testWorkspaceDomain))
-      return reply(503,'NEW_TEST_SCOPE_NOT_CONFIGURED');
-    if(!supabaseUrl||!serviceRoleJwt||!clientId||!clientSecret
-      ||!refreshToken||!oauthScope)
-      return reply(503,'BACKEND_NOT_CONFIGURED');
-    let vault,tokenProvider,ledger;
-    try{
-      // Both are validated before the exact durable claim/step.
-      vault=await createSessionVault({base64Key:sessionVaultKey});
-      tokenProvider=createWorkspaceTokenProvider({
-        clientId,clientSecret,refreshToken,requiredScope:oauthScope,fetcher});
-      ledger=createServiceLedger({url:supabaseUrl,serviceRoleJwt,fetcher});
-    }catch{return reply(503,'NEW_TEST_BACKEND_NOT_CONFIGURED');}
-    try{
-      const result=await runPinnedTestStep({
-        ledger,packageId:pins[slot].packageId,
-        destinationId:pins[slot].destinationId,rootId:pins[slot].rootId,
-        tokenProvider,expectedEmail:expectedAccount,expectedDriveId,
-        projectUrl:supabaseUrl,serviceRoleJwt,
-        makeVault:async()=>vault,makeWorkerId,fetcher
-      });
-      if(result?.state==='PACKAGE_STEP_BUSY')
-        return reply(503,'PACKAGE_STEP_BUSY');
-      const statuses={
-        PACKAGE_IDENTITIES_PREALLOCATED:'PREALLOCATED_ONLY',
-        PARENT_STEP_VERIFIED:'PARENT_STEP_VERIFIED',
-        PACKAGE_FOLDER_STEP_VERIFIED:'FOLDER_STEP_VERIFIED',
-        FILE_STEP_VERIFIED:'FILE_STEP_VERIFIED',
-        FILE_STEP_PROGRESS_VERIFIED:'FILE_PROGRESS_VERIFIED',
-        PACKAGE_DELIVERED:'FINAL_DELIVERY_VERIFIED'
-      };
-      if(Object.hasOwn(statuses,result?.state))
-        return reply(200,statuses[result.state]);
-      return reply(503,'NEW_TEST_STEP_UNVERIFIED');
-    }catch(error){
-      noteTrustedDeliveryFailure('NEW_TEST_PACKAGE_STEP',error);
-      // No automatic retry, no reset of unfinished step or provider identity.
-      return reply(503,'NEW_TEST_STEP_UNVERIFIED');
     }
   }
   // Separate read-only TEST credential probe may run while Send is OFF.

@@ -31,7 +31,7 @@ function request(body={operation:'advance_queued_package_once'},secret=SECRET){
 const status=async res=>({http:res.status,...await res.json()});
 test('shipped source keeps old mutating modes hard OFF and TEST queue gated',()=>{
  const src=readFileSync(new URL('../../supabase/functions/client-delivery/index.ts',import.meta.url),'utf8');
- for(const mode of ['enabled','pinnedTestEnabled','twoPackageTestEnabled','testRecoveryEnabled']){
+ for(const mode of ['enabled','testRecoveryEnabled']){
   assert.match(src,new RegExp('^ '+mode+':false,$','m'));
  }
  assert.match(src,/queueWorkerEnabled:isFwhTestQueueWorkerEnabled\(\{/);
@@ -116,7 +116,10 @@ test('queue route denies anonymous, changed operation or caller-chosen identity'
  });
  assert.equal((await handler(request(undefined,'wrong'))).status,401);
  for(const body of [{operation:'advance_queued_package_once',package_id:uuid(1)},
-  {operation:'advance_once'},{}]){
+  {operation:'advance_once'},
+  {operation:'new_test_package_step_once'},
+  {operation:'new_test_package_slot_1_step_once'},
+  {operation:'new_test_package_slot_2_step_once'},{}]){
   assert.deepEqual(await status(await handler(request(body))),
    {http:400,status:'EXACT_REQUEST_REQUIRED'});
  }
@@ -125,7 +128,6 @@ test('queue route denies anonymous, changed operation or caller-chosen identity'
 test('OFF and mutually exclusive worker modes cannot reach a provider',async()=>{
  let network=0;
  for(const overrides of [{queueWorkerEnabled:false},{enabled:true},
-  {pinnedTestEnabled:true},{twoPackageTestEnabled:true},
   {testRecoveryEnabled:true},{testPreflightEnabled:true}]){
   const handler=createDeliveryHandler({...BASE,...overrides,
    fetcher:async()=>{network++;throw Error('NETWORK_FORBIDDEN');}});
