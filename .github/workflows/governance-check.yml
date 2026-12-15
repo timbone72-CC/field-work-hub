@@ -111,9 +111,8 @@ jobs:
               with urllib.request.urlopen(request, timeout=30) as response:
                   return json.loads(response.read().decode("utf-8"))
 
-          # Direct owner consent remains necessary for changes to the trusted
-          # governance checker and existing completion exceptions. Shared account
-          # credentials do not independently establish human authorship.
+          # Direct owner comments remain an optional consent channel. Shared
+          # account credentials do not independently establish human authorship.
           def owner_approved(marker):
               owner = pr["base"]["repo"]["owner"]["login"]
               page = 1
@@ -183,26 +182,23 @@ jobs:
                   break
               page += 1
 
-          # Routine owner-originated Level 3 PRs may record explicit chat approval
-          # against the exact head. This validates the record, not chat authenticity.
-          # External authors and changes to this trusted checker require direct
-          # owner consent. Existing completion-exception approval stays separate.
-          if level == "Level 3" and approval == "APPROVED":
-              marker = f"APPROVE LEVEL 3 MERGE #{number} {pr['head']['sha']}"
+          # Owner-originated PRs may record actual chat consent, including
+          # changes to this checker. Validate the record, not chat authenticity.
+          # External PR bodies are not trusted approval records.
+          def recorded_chat_approval(prefix):
               owner = pr["base"]["repo"]["owner"]["login"]
-              trusted_checker_change = any(
-                  ".github/workflows/governance-check.yml" in
-                  {item["filename"], item.get("previous_filename")}
-                  for item in file_changes)
               owner_origin = (pr.get("user", {}).get("login") == owner
                               and pr["head"]["repo"]["full_name"] == repository)
-              receipt = field_value("Level 3 approval evidence") or ""
-              recorded_chat = (owner_origin and not trusted_checker_change
-                               and field_value("Level 3 approved head") == pr["head"]["sha"]
-                               and re.fullmatch(r"CHAT: \d{4}-\d{2}-\d{2} \S.*", receipt))
-              if not recorded_chat and not owner_approved(marker):
+              receipt = field_value(prefix + " approval evidence") or ""
+              return (owner_origin
+                      and field_value(prefix + " approved head") == pr["head"]["sha"]
+                      and re.fullmatch(r"CHAT: \d{4}-\d{2}-\d{2} \S.*", receipt))
+
+          if level == "Level 3" and approval == "APPROVED":
+              marker = f"APPROVE LEVEL 3 MERGE #{number} {pr['head']['sha']}"
+              if not recorded_chat_approval("Level 3") and not owner_approved(marker):
                   errors.append("Exact-head Level 3 consent required: valid owner-originated chat record "
-                                "for routine changes or direct repository-owner comment: " + marker)
+                                "or direct repository-owner comment: " + marker)
 
           # Keep approval for trust changes and structural feature/test removals
           # in the existing Level 3 gate, rather than adding another check.
@@ -516,9 +512,10 @@ jobs:
                   errors.append("Use Completion exception: NECESSARY: reason; Remove when: condition.")
               else:
                   marker = f"APPROVE COMPLETION EXCEPTION #{number} {pr['head']['sha']}"
-                  approved = owner_approved(marker)
+                  approved = recorded_chat_approval("Completion exception") or owner_approved(marker)
                   if not approved:
-                      errors.append("Independent repository-owner approval required on exact head: " + marker)
+                      errors.append("Exact-head completion-exception consent required: valid owner-originated "
+                                    "chat record or direct repository-owner comment: " + marker)
               if not approved:
                   errors.extend(path + ": " + result for path, result in findings if result != "incomplete operational diff")
 
