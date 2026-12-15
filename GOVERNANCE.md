@@ -4,6 +4,18 @@
 
 This is the universal work-control layer for the separate Field Work Hub (FWH) project. It adapts proven FPP governance without adopting FPP's single-user architecture or modifying FPP. Feature details remain in FWH's existing contracts and approved roadmap. Use the largest coherent change that can be understood, safely reversed, and verified.
 
+## Engineering integrity with minimum necessary complexity
+
+**Operator-approved direction — 2026-12-14.** FWH shall maintain strong contract integrity, feature preservation and accountability without copying FRN's architecture or governance infrastructure. Apply five permanent principles within the existing contracts:
+
+- **Reuse first:** improve the existing authoritative owner rather than add a competing implementation, verifier, approval service or recovery path.
+- **Justify complexity:** introduce components, dependencies or procedural controls only for a demonstrated need proportional to the risk.
+- **Preserve functionality:** no silent feature removal, regression, data loss or weakening of security, authority, retention or release protections.
+- **Verify proportionately:** credit valid accepted evidence, avoid duplicate verification, and retain required coverage and genuine changed-boundary checks.
+- **Define completion:** use coherent work packages with finite, evidence-based finish lines; stop when the approved outcome is met.
+
+The [approved architectural health improvement plan](docs/ROADMAP.md#architectural-health-improvement-plan--approved-december-14-2026) is a bounded consolidation effort, not a new product phase, contract, governance platform or recurring audit cycle. Existing approval levels, protected operations, mandatory CI, evidence standards, project separation and production gates remain in force.
+
 ## Operating cycle
 
 1. **Discover:** read governed main, relevant open PRs/branches, the active implementation record, and affected live-system state before taking over work.
