@@ -42,10 +42,22 @@ def roadmap(first="ACTIVE", second="PLANNED", selected="5E-T02"):
             f"| **5E-T02** | FWH-F05 / FWH-AC2 | {first} | detail |\n"
             f"| **5E-T03** | FWH-F05 / FWH-AC2 | {second} | detail |\n")
 
+def health_roadmap(selected="fwh-health-149", paths=None):
+    if paths is None:
+        paths = ("supabase/migrations/*.sql, "
+                 "tests/supabase/phase_5_client_destination_proposal_gate.sql, "
+                 "docs/ROADMAP.md")
+    return ("## Architectural health improvement plan — example\n"
+            "- Health execution order: fwh-health-149, fwh-health-efficiency, "
+            "fwh-health-cleanup, fwh-health-production\n"
+            f"- Active health scope: {selected}\n"
+            f"- Health allowed paths: {paths}\n\n" + roadmap())
+
+
 class CompletionGovernance(unittest.TestCase):
     def check(self, line="return ownerId.equals(receipt.photoId);", body=BODY,
               filename="app/src/main/X.java", comments=(), after=None, file_changes=None,
-              author="owner", head_repo=REPO):
+              author="owner", head_repo=REPO, before=None):
         event = {"pull_request": {"number": 123, "body": body, "draft": False,
                  "user": {"login": author},
                  "head": {"ref": "example", "sha": HEAD, "repo": {"full_name": head_repo}},
@@ -61,7 +73,7 @@ class CompletionGovernance(unittest.TestCase):
             elif "/issues/123/comments?" in url:
                 result = list(comments)
             elif "/contents/docs/ROADMAP.md?ref=" in url:
-                document = after if url.endswith(HEAD) and after else roadmap()
+                document = after if url.endswith(HEAD) and after is not None else (before or roadmap())
                 result = {"content": base64.b64encode(document.encode()).decode()}
             else:
                 raise AssertionError(url)
@@ -79,6 +91,68 @@ class CompletionGovernance(unittest.TestCase):
                 except SystemExit as exc:
                     self.assertEqual(exc.code, 1, output.getvalue())
                     return False, output.getvalue()
+
+    def health_body(self):
+        return (BODY.replace("completion-check-example", "fwh-health-149")
+                .replace("Affected surfaces: Android", "Affected surfaces: Supabase")
+                .replace("Change level: Level 2", "Change level: Level 3")
+                .replace("Level 3 merge approval: N/A", "Level 3 merge approval: APPROVED")
+                .replace("Construction task: 5E-T02", "Construction task: N/A")
+                .replace("FWH-F05 / FWH-AC2", "FWH-SAFETY")
+                .replace("Work lane: FINISH", "Work lane: SAFETY")
+                .replace("Finish the normal guarded cleanup feature",
+                         "Fix authority https://github.com/owner/fwh/issues/149")
+                .replace("## Evidence", f"- Level 3 approved head: {HEAD}\n"
+                         "- Level 3 approval evidence: CHAT: 2026-12-15 approved selected correction\n\n"
+                         "## Evidence"))
+
+    def test_health_sequence_blocks_unselected_and_out_of_scope_work(self):
+        road = health_roadmap()
+        body = self.health_body()
+        regression = "tests/supabase/phase_5_client_destination_proposal_gate.sql"
+        migration = {"filename": "supabase/migrations/20261215180000_example.sql",
+                     "status": "added", "additions": 1, "deletions": 0, "patch": "+SELECT 1;"}
+        test = {"filename": regression, "status": "modified",
+                "additions": 1, "deletions": 0, "patch": "+SELECT 1;"}
+        self.assertTrue(self.check(body=body, before=road, file_changes=[migration, test])[0])
+        self.assertFalse(self.check(body=BODY, before=road)[0])
+        self.assertFalse(self.check(body=body.replace("fwh-health-149", "fwh-health-efficiency"),
+                                    before=road, file_changes=[migration, test])[0])
+        self.assertFalse(self.check(body=body, before=road, file_changes=[migration])[0])
+        self.assertFalse(self.check(body=body, before=road,
+                                    file_changes=[dict(migration, status="modified"), test])[0])
+        self.assertFalse(self.check(body=body, before=road, filename="supabase/functions/extra.ts")[0])
+        self.assertFalse(self.check(body=body.replace("/issues/149", "/issues/150"),
+                                    before=road, file_changes=[migration, test])[0])
+        self.assertFalse(self.check(body=body.replace("APPROVED", "PENDING"),
+                                    before=road, file_changes=[migration, test])[0])
+        urgent = body.replace("fwh-health-149", "urgent-incident").replace(
+            "Fix authority", "URGENT: Fix independent incident").replace("/issues/149", "/issues/150")
+        self.assertTrue(self.check(body=urgent, before=road, filename="supabase/functions/other.ts")[0])
+        self.assertFalse(self.check(body=urgent.replace("URGENT: ", ""), before=road,
+                                    filename="supabase/functions/other.ts")[0])
+
+    def test_health_transition_requires_evidence_and_preserves_order(self):
+        road = health_roadmap()
+        next_road = health_roadmap("fwh-health-efficiency",
+                                   ".github/workflows/android-ci.yml, docs/ROADMAP.md")
+        body = self.health_body()
+        cited = body.replace("## Evidence",
+                             "- Activation evidence: PASS: fwh-health-149 deployed to TEST #123\n"
+                             "- Acceptance evidence: PASS: fwh-health-149 verified #123\n\n"
+                             "## Evidence")
+        def check(candidate, text=cited):
+            return self.check(body=text, before=road, after=candidate,
+                              filename="docs/ROADMAP.md")[0]
+        self.assertFalse(check(next_road, body))
+        self.assertTrue(check(next_road))
+        self.assertFalse(check(next_road, cited.replace("PASS: fwh-health-149 deployed", "N/A: fwh-health-149 deployed")))
+        self.assertFalse(check(health_roadmap("fwh-health-cleanup", "docs/ROADMAP.md")))
+        self.assertFalse(check(roadmap()))
+        self.assertFalse(check(next_road.replace("fwh-health-149, fwh-health-efficiency", "fwh-health-efficiency, fwh-health-149")))
+        self.assertFalse(check(next_road.replace("Health allowed paths:", "Untrusted paths:")))
+        self.assertFalse(check(health_roadmap("COMPLETE", "NONE")))
+        self.assertTrue(self.check(before=health_roadmap("COMPLETE", "NONE"))[0])
 
     def test_normal_and_fixture(self):
         self.assertTrue(self.check()[0])
