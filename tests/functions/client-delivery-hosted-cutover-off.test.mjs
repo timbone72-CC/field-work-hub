@@ -17,13 +17,10 @@ test('hosted staging leaves legacy and fixed-package modes hard OFF with inert p
   assert.equal(line?.trim(),key+':false,',key+' must be hard OFF');
  }
  assert.match(source,/testPreflightEnabled:Deno\.env\.get\('FWH_CLIENT_TEST_PREFLIGHT_ENABLED'\)/);
- const block=source.match(/^\s*twoPackageTestPins:\[([\s\S]*?)^\s*\],/m);
- assert.ok(block,'literal two-slot pin block is required');
- const pinned=[...block[1].matchAll(/\{packageId:'([^']+)',destinationId:'([^']+)',rootId:'([^']+)'\}/g)]
-   .map(m=>({packageId:m[1],destinationId:m[2],rootId:m[3]}));
- assert.deepEqual(pinned,approvedPins,'only the two verified approved TEST packages may be pinned');
- assert.equal(block[1].replace(/\{packageId:'[^']+',destinationId:'[^']+',rootId:'[^']+'\},?/g,'').trim(),
-  '','no extra or unrecognized hosted pin fields');
+ assert.match(source,/^\s*twoPackageTestPins:\[\],$/m,'retired hosted two-slot pin block must remain empty');
+ for(const pin of approvedPins){
+  for(const value of Object.values(pin)) assert.equal(source.includes(value),false,'retired hosted identity must not return');
+ }
  for(const key of ['pinnedTestPackageId','pinnedTestDestinationId','pinnedTestRootFolderId']){
   assert.ok(source.split('\n').some(line=>line.trim()===key+":'',"),key+' must have an empty retired pin');
  }
