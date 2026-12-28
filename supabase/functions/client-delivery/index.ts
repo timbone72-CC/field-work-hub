@@ -1,25 +1,11 @@
-// Phase 5D TEST cutover candidate: all delivery paths default OFF.
-// Only the exact FWH TEST project can opt into the server-selected queue
-// through a separate backend flag after an approved controlled deployment.
-// SQL dispatch, GitHub scheduling and cleanup remain independent OFF gates.
+// FWH TEST client delivery: the server-selected queue and event wake are
+// gated by the existing exact-project flags. Legacy delivery/recovery stay OFF.
 import {createDeliveryHandler} from './handler.mjs';
 import {selectHostedServiceCredential} from './service-ledger.mjs';
 import {isFwhTestQueueWorkerEnabled} from './queue-wakeup.mjs';
 Deno.serve(createDeliveryHandler({
- // Phase 5D: general delivery and legacy recovery stay compiled OFF.
- // Neither the retired one-package TEST path nor the prepared two-slot path
- // may run until a separate exact-identity TEST provider gate.
+ // General delivery and historical recovery remain compiled OFF.
  enabled:false,
- // Retire only the old hosted TEST route. Historical package/remote IDs and
- // receipts remain in durable DB/provider records, never in new active pins.
- // No caller-selected IDs or environment-controlled package selection.
- pinnedTestEnabled:false,
- pinnedTestPackageId:'',
- pinnedTestDestinationId:'',
- pinnedTestRootFolderId:'',
- // Completed fixed-package TEST deliveries retain their durable receipts.
- // Retire hosted identities; the two-slot worker remains hard OFF.
- twoPackageTestEnabled:false,
  // TEST queue remains OFF without the dedicated backend flag and exact
  // project/evidence pin. Neither GitHub cron nor SQL dispatch is set here.
  queueWorkerEnabled:isFwhTestQueueWorkerEnabled({
@@ -34,7 +20,6 @@ Deno.serve(createDeliveryHandler({
   projectUrl:Deno.env.get('SUPABASE_URL')??'',
   evidenceClass:Deno.env.get('FWH_TEST_EVIDENCE_CLASS')??''
  }),
- twoPackageTestPins:[],
  // Independent TEST-only identity/root GET gate; this cannot enable Send.
  testPreflightEnabled:Deno.env.get('FWH_CLIENT_TEST_PREFLIGHT_ENABLED')==='true',
  // Separate, explicitly enabled original-ID disposable TEST recovery only.
