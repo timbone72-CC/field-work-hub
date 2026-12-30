@@ -231,7 +231,13 @@ loginForm.addEventListener('submit', async (event) => {
     passwordInput.value = '';
     accessToken = session.access_token;
 
-    currentUser = await fetchCurrentUser();
+    const verifiedUser = await fetchCurrentUser();
+    if (loginEpoch !== adminSessionEpoch) return;
+    currentUser = verifiedUser;
+    if (event.submitter?.id === 'recover-photos') {
+      await openRecoveryOnlySession(session, loginEpoch);
+      return;
+    }
     const metadata = currentUser.app_metadata || {};
 
     if (!metadata.organization_id || !['ADMIN', 'SUPERVISOR'].includes(metadata.role)) {
@@ -904,3 +910,4 @@ function setEditStatus(message, isError) {
 }
 
 JobWorkspace.init();
+
