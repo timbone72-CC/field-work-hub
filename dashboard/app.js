@@ -694,7 +694,8 @@ function renderRlsSummary(rows) {
 }
 
 function renderAssignableUsers(users) {
-  if (!Array.isArray(users) || (users.length === 0 && currentUser?.app_metadata?.role !== 'SUPERVISOR')) {
+  // A new organization can have no Contractors yet; allow its invitation controls to render.
+  if (!Array.isArray(users)) {
     throw new Error('No assignable Team users were returned.');
   }
   fillAssigneeSelect(assigneeSelect, users, 'Choose Team user');

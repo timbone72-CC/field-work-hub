@@ -483,3 +483,23 @@ test('recovery-only Admin session cannot start shared work polling on focus or r
   await f.run('refreshAdminViewAutomatically()');
   assert.equal(f.timers.size,0);assert.equal(f.calls.list,0);
 });
+
+test('first-Contractor onboarding accepts an empty Admin roster but rejects malformed data', () => {
+  const f = fixture();
+  vm.runInContext(source('app.js').match(/function renderAssignableUsers[\s\S]*?\n}\n/)[0], f.context);
+  vm.runInContext(source('app.js').match(/function fillAssigneeSelect[\s\S]*?\n}\n/)[0], f.context);
+  assert.equal(f.context.currentUser.app_metadata.role, 'ADMIN');
+
+  assert.doesNotThrow(() => f.context.renderAssignableUsers([]));
+  assert.equal(f.get('assignee').disabled, true);
+  assert.deepEqual(f.get('assignee').options.map(option => option.value), ['']);
+
+  f.context.renderAssignableUsers(contractors);
+  assert.equal(f.get('assignee').disabled, false);
+  assert.deepEqual(f.get('assignee').options.map(option => option.value), ['', 'test-contractor']);
+
+  for (const malformed of [null, {}, 'not an array']) {
+    assert.throws(() => f.context.renderAssignableUsers(malformed), /No assignable Team users were returned/);
+  }
+});
+
