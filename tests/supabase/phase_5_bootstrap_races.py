@@ -102,6 +102,8 @@ def race(kind):
         c.execute('delete from private.org_work_settings where organization_id=%s', (org,))
         c.execute('delete from private.platform_owner_capabilities where user_id=%s', (owner,))
         c.execute('delete from public.work_order_assignments where run_id in (select id from public.work_order_runs where work_order_id=%s)', (wo,))
+        # Remove only this disposable race fixture's generated alert facts before its run.
+        c.execute('delete from private.admin_alert_issues where work_order_id=%s', (wo,))
         c.execute('delete from public.work_order_runs where work_order_id=%s', (wo,))
         c.execute('delete from public.work_orders where id=%s', (wo,))
         c.execute('delete from public.admin_teams where organization_id=%s', (org,))
