@@ -27,7 +27,13 @@
           <input id="password" name="password" type="password" autocomplete="current-password" required>
         </label>
         <button id="sign-in" type="submit">Sign In</button>
+        <button id="recover-photos" type="submit" class="secondary">Recover my photos</button>
       </form>
+      <div id="recovery-email-confirmation" hidden>
+        <p>Continue to your previously authorized photos. This will not turn on work access.</p>
+        <button id="confirm-recovery-email" type="button">Continue to photo recovery</button>
+        <button id="cancel-recovery-email" type="button" class="secondary">Cancel</button>
+      </div>
       <p id="login-status" class="status" role="status" aria-live="polite"></p>
     </section>
 
@@ -84,7 +90,8 @@
         <p class="muted">Job problems remain visible regardless of alert switches. Dashboard alerts are enabled by default. Phone and computer notifications are optional and require separate enrollment.</p>
         <div class="workspace-navigation">
           <button id="notification-refresh" type="button" class="secondary">Refresh current alerts</button>
-          <label class="check"><input id="notification-unread-only" type="checkbox"> Unread only</label>
+          <label class="check"><input id="notification-unread-only" type="checkbox">Unread only</label>
+          <button id="notification-next" type="button" class="secondary" disabled>Next alert page</button>
           <span id="notification-count" role="status" class="muted">Alerts not loaded</span>
         </div>
         <p id="notification-status" role="status" aria-live="polite" class="status"></p>
@@ -509,19 +516,20 @@
   <script src="job-drafts.js?v=6a-create-drafts-20261115" defer></script>
   <script src="create-drafts.js?v=required-company-20261117" defer></script>
   <script src="job-workspace.js?v=6a-create-drafts-phase6c-20261115-required-company-20261117" defer></script>
-  <script src="app.js?v=6b-prepared-work-phase56-20261115" defer></script>
-  <script src="recovery.js?v=phase5e-recovery-20261012" defer></script>
-  <script src="session.js?v=phase56-20261013-request-stage" defer></script>
-  <script src="contractors.js?v=job-workspace-20261007-1" defer></script>
-  <script src="auto-refresh.js?v=job-workspace-20261007-1" defer></script>
-  <script src="owner-management.js?v=phase6f-20261011-1" defer></script>
+  <script src="app.js?v=6f-recovery-email" defer></script>
+  <script src="recovery.js?v=6f-recovery-email" defer></script>
+  <script src="session.js?v=6f-recovery-email" defer></script>
+  <script src="contractors.js?v=phase6f-t03" defer></script>
+  <script src="auto-refresh.js?v=6f-recovery-email" defer></script>
+  <script src="owner-management.js?v=phase6f-t03" defer></script>
   <script src="test-other-org-first-admin.js?v=phase56-test-first-admin-20261018" defer></script>
   <script src="staffing-candidates.js?v=phase6f-assignee-20261012" defer></script>
   <script src="staffing-review.js?v=phase6f-review-20261012" defer></script>
-  <script src="staffing.js?v=phase6f-staffing-20261012" defer></script>
+  <script src="staffing.js?v=phase6f-t03" defer></script>
   <script src="phase5-private-photo-check.js?v=phase5-test-browser-20261018" defer></script>
   <script src="phase5-contractor-denial-test.js?v=phase5-contractor-test-20261018" defer></script>
   <script src="phase5-foreign-admin-denial-test.js?v=phase5-foreign-admin-test-20261019" defer></script>
   <script src="dashboard-release.js?v=source" defer></script>
 </body>
 </html>
+

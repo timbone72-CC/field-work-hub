@@ -30,8 +30,8 @@ function adminAutoRefreshAllowed() {
   const role = currentUser?.app_metadata?.role;
   // The shared job coordinator must never poll an Admin-only staffing API
   // while the separate scoped staffing panel is the active Supervisor view.
-  return Boolean(accessToken && ['ADMIN', 'SUPERVISOR'].includes(role)
-    && (role !== 'SUPERVISOR' || !document.getElementById('results-card')?.classList.contains('hidden'))
+  return Boolean(accessToken && !recoveryOnlySession && ['ADMIN', 'SUPERVISOR'].includes(role)
+    && !document.getElementById('results-card')?.classList.contains('hidden')
     && !document.hidden && navigator.onLine !== false);
 }
 
@@ -176,3 +176,4 @@ function setAdminAutoRefreshStatus(message) {
   }
   if (status.textContent !== message) status.textContent = message;
 }
+

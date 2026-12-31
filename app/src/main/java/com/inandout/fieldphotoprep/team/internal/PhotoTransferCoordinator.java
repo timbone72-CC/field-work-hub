@@ -27,6 +27,7 @@ final class PhotoTransferCoordinator {
         Head head(String accessToken, PhotoTransfer row) throws Exception;
         long patch(String accessToken, PhotoTransfer row, File prepared, int maxBytes) throws Exception;
         String verify(String accessToken, PhotoTransfer row) throws Exception;
+        default void reportProgress(String accessToken, PhotoTransfer row, long offset) throws Exception {}
     }
 
     static final class Registration {
@@ -64,6 +65,13 @@ final class PhotoTransferCoordinator {
     private final PhotoTransferDao transfers;
     private final PhotoOwner photos;
     private final SessionCoordinator sessions;
+    // Alerts are observational; an unavailable report must not change a
+    // transfer, retry offset, receipt, or original-file cleanup decision.
+    private void reportProgress(String token, PhotoTransfer row, long offset) {
+        try { remote.reportProgress(token, row, offset); }
+        catch (Exception ignored) { /* Existing transfer remains authoritative. */ }
+    }
+
     private final Remote remote;
     private final Object drainLock;
     private final boolean enabled;
@@ -247,6 +255,7 @@ final class PhotoTransferCoordinator {
                                 row.tusUrl, head.length, head.offset);
                         return null;
                     });
+                    reportProgress(session.accessToken, row, head.offset);
                     return true;
                 }
             }
@@ -288,6 +297,7 @@ final class PhotoTransferCoordinator {
                 transfers.sessionCreated(owner, org, row.photoId, row.transferVersion, url);
                 return null;
             });
+            reportProgress(session.accessToken, row, 0);
             return true;
         }
 
@@ -310,6 +320,7 @@ final class PhotoTransferCoordinator {
                         row.tusUrl, row.confirmedOffset, next);
                 return null;
             });
+            reportProgress(session.accessToken, row, next);
             return true;
         }
 

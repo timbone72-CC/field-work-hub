@@ -231,7 +231,13 @@ loginForm.addEventListener('submit', async (event) => {
     passwordInput.value = '';
     accessToken = session.access_token;
 
-    currentUser = await fetchCurrentUser();
+    const verifiedUser = await fetchCurrentUser();
+    if (loginEpoch !== adminSessionEpoch) return;
+    currentUser = verifiedUser;
+    if (event.submitter?.id === 'recover-photos') {
+      await openRecoveryOnlySession(session, loginEpoch);
+      return;
+    }
     const metadata = currentUser.app_metadata || {};
 
     if (!metadata.organization_id || !['ADMIN', 'SUPERVISOR'].includes(metadata.role)) {
@@ -679,6 +685,7 @@ function renderSignedIn(rows, users, organizationId) {
   JobWorkspace.populateContractors(users);
   renderWorkOrders(rows, organizationId);
   if(document.getElementById('notification-center').open) NotificationCenter.load();
+  NotificationCenter.openLinkedAlert?.();
   Promise.all([createPhotos.reloadTemplates(), editPhotos.reloadTemplates()]).then(fillWorkTypes).catch(e => setCreateStatus(e.message, true));
 }
 
@@ -688,7 +695,8 @@ function renderRlsSummary(rows) {
 }
 
 function renderAssignableUsers(users) {
-  if (!Array.isArray(users) || (users.length === 0 && currentUser?.app_metadata?.role !== 'SUPERVISOR')) {
+  // A new organization can have no Contractors yet; allow its invitation controls to render.
+  if (!Array.isArray(users)) {
     throw new Error('No assignable Team users were returned.');
   }
   fillAssigneeSelect(assigneeSelect, users, 'Choose Team user');
@@ -904,3 +912,4 @@ function setEditStatus(message, isError) {
 }
 
 JobWorkspace.init();
+

@@ -283,9 +283,18 @@ function ownerCreateConsole() {
     </div>
     <h3>Contractor roster</h3>
     <p class="muted">Place genuinely unassigned Contractors or move an idle Contractor
-      into another team. Open jobs remain with their original team; active work
-      needs a separate reviewed handoff and cannot be moved here.</p>
+      into another team, or review a roster transfer with active assignments. Existing jobs and photos stay with their original team; changing a job’s team requires a separate reviewed handoff.</p>
     <div id="owner-contractor-roster"></div>
+    <details><summary>Reviewed work-order team handoff</summary>
+      <p class="muted">Use the exact ID of a work order you are authorized to handle. This control does not list customer work or display photos.</p>
+      <form id="owner-handoff-form" class="admin-form">
+        <label>Work order (choose an already loaded job or enter its exact ID)<input id="owner-handoff-wo" list="owner-handoff-known" required></label>
+        <datalist id="owner-handoff-known"></datalist>
+        <label>Destination team<select id="owner-handoff-team" required></select></label>
+        <label>Handoff reason<input id="owner-handoff-reason" required maxlength="1000"></label>
+        <button type="submit">Review handoff</button>
+      </form><div id="owner-handoff-review"></div>
+    </details>
     <h3>Reviewed work access</h3>
     <p class="muted">Disabling work does not delete historical photos. Review affected teams and choose who retains responsibility before committing.</p>
     <div id="owner-office-people"></div>
@@ -301,6 +310,16 @@ function ownerCreateConsole() {
     event.preventDefault();
     if (!ownerFreshPrompt?.busy) ownerFinishFreshPrompt(false);
   });
+  section.querySelector('#owner-handoff-wo').addEventListener('focus',()=>{
+    const list=section.querySelector('#owner-handoff-known');
+    list.replaceChildren();
+    for (const row of workOrderRows) {
+      if (!row.id) continue;
+      const option=document.createElement('option');option.value=row.id;option.label=row.wo_number||row.id;
+      list.append(option);
+    }
+  });
+  section.querySelector('#owner-handoff-form').addEventListener('submit',event=>{event.preventDefault();void ownerPreviewHandoff();});
   section.querySelector('#owner-office-refresh').addEventListener('click', () => void loadOwnerConsole(true));
   section.querySelector('#owner-office-limit-form').addEventListener('submit', event => {
     event.preventDefault();
@@ -640,10 +659,17 @@ function ownerRosterUI(people, teams) {
     action.disabled = !person.work_active || person.identity_ready !== true
       || !activeTeams.length;
     action.addEventListener('click', () => void ownerMoveRoster(person, select.value));
-    row.append(label, select, action);root.append(row);
+    row.append(label, select, action);
+    if (person.roster_team_id) {
+      const reviewed=document.createElement('button');reviewed.type='button';reviewed.className='secondary';
+      reviewed.textContent='Review transfer with open jobs';reviewed.disabled=action.disabled;
+      reviewed.addEventListener('click',()=>void ownerMoveRoster(person,select.value,true));
+      row.append(reviewed);
+    }
+    root.append(row);
   }
 }
-async function ownerMoveRoster(person, destination) {
+async function ownerMoveRoster(person, destination, reviewed=false) {
   try {
     const data = ownerConsoleData;
     if (!data || !person.work_active || person.identity_ready !== true
@@ -654,20 +680,23 @@ async function ownerMoveRoster(person, destination) {
     }
     const reason = ownerReason();
     const fingerprint = JSON.stringify({org:data.organization, user:person.user_id,
-      destination, revision:person.roster_revision || null, reason});
+      destination, revision:person.roster_revision || null, reason, reviewed});
     if (ownerRosterPending && ownerRosterPending.fingerprint !== fingerprint)
       throw Error('A previous roster operation may be uncertain. Reconcile that operation before changing details.');
-    if (!window.confirm(person.roster_team_id
+    if (!reviewed && !window.confirm(person.roster_team_id
       ? 'Move this idle Contractor roster entry? Existing job and photo ownership will NOT move; an active assignment blocks this operation.'
       : 'Place this unassigned Contractor with the selected team? A verified Contractor seat is required.')) return;
     const actionId = ownerRosterPending?.actionId || crypto.randomUUID();
     await ownerChange(async current => {
-      ownerRosterPending = {actionId,fingerprint,user:person.user_id,destination};
+      const check=ownerIdentity();
+      const request={p_org:current.organization,p_user:person.user_id,p_team:destination,
+        p_expected_revision:person.roster_revision||null,p_reason:reason,p_environment:OWNER_CONSOLE_ENVIRONMENT};
+      const review=ownerRosterPending?.review || (reviewed ? await reviewRosterTransfer(request,()=>ownerStillCurrent(check)) : null);
+      if (reviewed&&!review) throw Error('Roster transfer not confirmed.');
+      ownerRosterPending = {actionId,fingerprint,user:person.user_id,destination,review};
       try {
-        return await ownerRpc('manage_idle_contractor_roster',{
-          p_action:actionId,p_org:current.organization,p_user:person.user_id,p_team:destination,
-          p_expected_revision:person.roster_revision || null,p_reason:reason,
-          p_environment:OWNER_CONSOLE_ENVIRONMENT
+        return await ownerRpc(reviewed?'manage_reviewed_contractor_roster':'manage_idle_contractor_roster',{
+          ...request,p_action:actionId,...(review?{p_review_fingerprint:review}:{})
         });
       } catch(error) {
         // A transaction-level 4xx is a confirmed rejection. Only uncertain
@@ -684,6 +713,48 @@ async function ownerMoveRoster(person, destination) {
       ownerRosterPending=null;
     });
   } catch (error) {ownerStatus(error.message || 'Roster change failed.',true);}
+}
+
+async function ownerPreviewHandoff() {
+  const data=ownerConsoleData,check=ownerIdentity(),panel=document.getElementById('owner-handoff-review');
+  if (!data||ownerConsoleBusy||!panel) return;
+  panel.replaceChildren();
+  const wo=document.getElementById('owner-handoff-wo').value.trim();
+  const destination=document.getElementById('owner-handoff-team').value;
+  const reason=document.getElementById('owner-handoff-reason').value.trim();
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wo)
+    ||!data.teams.some(t=>t.active&&t.team_id===destination)||!reason) {
+    ownerStatus('Enter the exact work order ID, destination and reason.',true);return;
+  }
+  try {
+    await ownerRequireRecentAuthentication(check);
+    if(!ownerStillCurrent(check))return;
+    const review=await ownerRpc('preview_work_order_team_handoff',{p_work_order:wo,p_destination:destination,p_environment:OWNER_CONSOLE_ENVIRONMENT});
+    if(!ownerStillCurrent(check))return;
+    if(review.organization_id!==data.organization||review.work_order_id!==wo||review.new_team_id!==destination)
+      throw Error('Handoff review did not match the verified organization and work order.');
+    const consent=!review.eligible&&review.consent_possible&&review.consent_status==='NOT_REQUESTED';
+    if(!review.eligible&&!consent) throw Error(review.block_reason||`Handoff not yet eligible: ${review.consent_status||'blocked'}`);
+    if(!/^[0-9a-f]{32}$/.test(review.review_fingerprint||''))throw Error('Invalid reviewed handoff fingerprint.');
+    const text=document.createElement('p');
+    text.textContent=consent?'Request consent from the original Contractor; no work or photos move.'
+      :`Move responsibility from ${review.old_team_name} to ${review.new_team_name} (${review.handoff_kind||'undispatched'}). Original assignment and photos remain protected. ${review.protected_photo_count||0} protected photos; ${review.recovery_recipient_count||0} recovery recipients.`;
+    const button=document.createElement('button');button.type='button';
+    button.textContent=consent?'Request Contractor consent':'Confirm reviewed handoff';
+    const action=crypto.randomUUID();
+    button.addEventListener('click',()=>void ownerChange(async()=>{
+      if(!ownerStillCurrent(check)||!panel.isConnected||wo!==document.getElementById('owner-handoff-wo').value.trim()
+       ||destination!==document.getElementById('owner-handoff-team').value||reason!==document.getElementById('owner-handoff-reason').value.trim())
+       throw Error('Handoff inputs changed; review again.');
+      const result=await ownerRpc(consent?'request_work_order_team_handoff_consent':'handoff_work_order_team',{
+        [consent?'p_request':'p_action']:action,p_work_order:wo,p_destination:destination,
+        p_reason:reason,p_environment:OWNER_CONSOLE_ENVIRONMENT,p_expected_fingerprint:review.review_fingerprint
+      });
+      if(result.work_order_id!==wo||(consent?result.request_id!==action||result.status!=='PENDING':result.action_id!==action||result.status!=='HANDED_OFF'||result.new_team_id!==destination))
+        throw Error('Handoff outcome unresolved; retry the exact action.');
+    },async()=>{panel.replaceChildren();await loadOwnerConsole(true);}));
+    panel.append(text,button);ownerStatus('Review the exact handoff before confirming.');
+  } catch(error) {if(ownerStillCurrent(check))ownerStatus(error.message,true);}
 }
 
 function ownerPeopleUI(people) {
@@ -752,20 +823,7 @@ async function ownerReadAccessReview(person, requestedActive, organization) {
   }
   throw Error('Too many teams to review safely in this page.');
 }
-async function ownerReviewAccess(person, requestedActive) {
-  if (!ownerConsoleData || ownerConsoleBusy) return;
-  const check = ownerIdentity();
-  const reviewGeneration = ++ownerReviewGeneration;
-  const region = document.getElementById('owner-access-review-panel');
-  if (!region) return;
-  region.classList.remove('hidden'); region.replaceChildren();
-  ownerStatus('Reviewing current account, teams, and affected work…');
-  try {
-    const data = ownerConsoleData;
-    await ownerRequireRecentAuthentication(check);
-    if (!ownerStillCurrent(check) || reviewGeneration !== ownerReviewGeneration) return;
-    const review = await ownerReadAccessReview(person, requestedActive, data.organization);
-    if (!ownerStillCurrent(check) || reviewGeneration !== ownerReviewGeneration) return;
+function renderAccountAccessFacts(region,person,requestedActive,review,people,allowScopedManagerId=false) {
     const heading = document.createElement('p');
     heading.textContent = `${requestedActive ? 'Restore' : 'Disable'} work for
       ${person.account_email || person.user_id}: ${review.affected_jobs} current jobs,
@@ -783,9 +841,9 @@ async function ownerReviewAccess(person, requestedActive) {
           const select = document.createElement('select');
           select.add(new Option('Choose the responsible manager', ''));
           for (const userId of available) {
-            const manager = data.people.find(p => p.user_id === userId);
-            if (!manager) throw Error('Manager identity not verified in current organization.');
-            select.add(new Option(manager.account_email || userId, userId));
+            const manager = people.find(p => p.user_id === userId);
+            if (!manager && !allowScopedManagerId) throw Error('Manager identity not verified in current organization.');
+            select.add(new Option(manager?.account_email || userId, userId));
           }
           label.append(select);
           decisions.push(() => {
@@ -805,6 +863,101 @@ async function ownerReviewAccess(person, requestedActive) {
         region.append(label);
       }
     }
+    return decisions;
+}
+
+function mountManagedAccess(root) {
+  if (!root || root.children.length) return;
+  root.innerHTML='<details><summary>Reviewed work access</summary><button class="secondary" type="button">Load manageable accounts</button><p role="status"></p><div></div><section></section></details>';
+  const [load,status,list,panel]=[root.querySelector('button'),root.querySelector('p'),root.querySelector('div'),root.querySelector('section')];
+  const check=ownerIdentity();
+  const current=()=>root.isConnected && !root.classList.contains('hidden') && ownerStillCurrent(check);
+  let generation=0, pending=null, busy=false;
+  const message=(value,error=false)=>{status.textContent=value;status.classList.toggle('error',error);};
+  async function refresh() {
+    if (!current() || busy) return;
+    const version=++generation; list.replaceChildren(); panel.replaceChildren();
+    try {
+      const people=await ownerPaged('office_manageable_people_list',check.organization);
+      if (!current()||version!==generation) return;
+      for (const person of people) {
+        const row=document.createElement('div'); row.className='row gap';
+        const name=document.createElement('span');
+        name.textContent=`${person.account_email||person.user_id} · ${person.work_role} · ${person.work_active?'work enabled':'work disabled'}`;
+        const action=document.createElement('button'); action.type='button';action.className='secondary';
+        action.textContent=person.work_active?'Review disable':'Review restore';
+        action.disabled=!person.work_active && (!person.can_restore || !person.identity_ready);
+        action.addEventListener('click',async()=>{
+          if (!current()||busy) return;
+          const version=++generation, requested=!person.work_active;
+          panel.replaceChildren();
+          try {
+            const review=await ownerReadAccessReview(person,requested,check.organization);
+            if (!current()||version!==generation) return;
+            const decisions=renderAccountAccessFacts(panel,person,requested,review,people,true);
+            const reason=document.createElement('input');reason.placeholder='Reason for work-access change';
+            reason.maxLength=1000;reason.setAttribute('aria-label','Reason for work-access change');
+            const save=document.createElement('button');save.type='button';
+            save.textContent=requested?'Confirm reviewed restore':'Confirm reviewed disable';
+            panel.append(reason,save);
+            save.addEventListener('click',async()=>{
+              if (!current()||busy||version!==generation) return;
+              try {
+                const why=reason.value.trim(); if (!why) throw Error('Enter a reason.');
+                const request={p_target:person.user_id,p_expected_revision:review.access_revision,
+                  p_active:requested,p_reason:why,p_environment:OWNER_CONSOLE_ENVIRONMENT,
+                  p_review_fingerprint:review.review_fingerprint,p_continuity:decisions.map(d=>d())};
+                if (pending && JSON.stringify(pending.request)!==JSON.stringify(request))
+                  throw Error('Previous action unresolved; retry its exact review.');
+                if (!window.confirm(requested?'Restore current work access?':'Disable work access? Historical photo recovery remains separate.')) return;
+                pending ||= {request,action:crypto.randomUUID()};
+                busy=true;save.disabled=true;load.disabled=true;
+                await ownerRpc('set_reviewed_account_work_access',{...request,p_action:pending.action});
+                if (!current()) return;
+                pending=null;busy=false;await refresh();message('Server confirmed reviewed work-access change.');
+              } catch(error) {
+                if (error.status>=400&&error.status<500&&![408,429].includes(error.status)) pending=null;
+                if(current()) message(error.message,true);
+              } finally {busy=false;save.disabled=false;load.disabled=false;}
+            });
+            message('Review the affected work and confirm only the intended account.');
+          } catch(error) {if(current()&&version===generation) message(error.message,true);}
+        });
+        row.append(name,action);list.append(row);
+      }
+      message(people.length?'Current manageable accounts loaded.':'No manageable accounts in your current scope.');
+    } catch(error) {if(current()&&version===generation) message(error.message,true);}
+  }
+  load.addEventListener('click',()=>void refresh());
+}
+
+async function reviewRosterTransfer(request,stillCurrent) {
+  const {p_org,p_user,p_team,p_expected_revision,p_environment}=request;
+  const review=await ownerRpc('review_contractor_roster_transfer',{p_org,p_user,p_team,p_expected_revision,p_environment});
+  if (!stillCurrent()) return null;
+  if(review.organization_id!==p_org||review.user_id!==p_user||review.new_team_id!==p_team
+     ||!review.old_team_id||!/^[0-9a-f]{64}$/.test(review.review_fingerprint)
+     ||!Number.isSafeInteger(review.active_assignments)||!Number.isSafeInteger(review.protected_photo_count))
+    throw Error('Roster review did not match the requested transfer.');
+  return window.confirm(`Transfer roster from ${review.old_team_name} to ${review.new_team_name}? ${review.active_assignments} active assignments and ${review.protected_photo_count} protected photos remain with their original work. This does not hand off a job.`)
+    ? review.review_fingerprint : null;
+}
+
+async function ownerReviewAccess(person, requestedActive) {
+  if (!ownerConsoleData || ownerConsoleBusy) return;
+  const check = ownerIdentity();
+  const reviewGeneration = ++ownerReviewGeneration;
+  const region = document.getElementById('owner-access-review-panel');
+  if (!region) return;
+  region.classList.remove('hidden'); region.replaceChildren();
+  ownerStatus('Reviewing current account, teams, and affected work…');
+  try {
+    const data = ownerConsoleData;
+    await ownerRequireRecentAuthentication(check);
+    if (!ownerStillCurrent(check) || reviewGeneration !== ownerReviewGeneration) return;
+    const review = await ownerReadAccessReview(person, requestedActive, data.organization);
+    if (!ownerStillCurrent(check) || reviewGeneration !== ownerReviewGeneration) return;
+    const decisions = renderAccountAccessFacts(region,person,requestedActive,review,data.people);
     const confirm = document.createElement('button');
     confirm.type = 'button';
     confirm.textContent = requestedActive ? 'Confirm reviewed restore' : 'Confirm reviewed disable';
@@ -1037,6 +1190,11 @@ async function loadOwnerConsole(force = false) {
     ownerSupervisorInviteNeedsRefresh = false;
     ownerSupervisorInviteUI();
     ownerRosterUI(people, teams);
+    const handoffTeam=section.querySelector('#owner-handoff-team');
+    const prior=handoffTeam.value;
+    handoffTeam.replaceChildren(new Option('Choose active team',''));
+    for (const team of teams.filter(t=>t.active)) handoffTeam.add(new Option(team.team_name,team.team_id));
+    if ([...handoffTeam.options].some(o=>o.value===prior)) handoffTeam.value=prior;
     ownerPeopleUI(people);
     if (force) {
       section.open = true;

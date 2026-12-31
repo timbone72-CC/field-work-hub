@@ -25,6 +25,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import base64
+          import fnmatch
           import json
           import os
           import re
@@ -111,6 +112,21 @@ jobs:
               with urllib.request.urlopen(request, timeout=30) as response:
                   return json.loads(response.read().decode("utf-8"))
 
+          # Direct owner comments remain an optional consent channel. Shared
+          # account credentials do not independently establish human authorship.
+          def owner_approved(marker):
+              owner = pr["base"]["repo"]["owner"]["login"]
+              page = 1
+              while True:
+                  comments = github_json(f"https://api.github.com/repos/{repository}/issues/{number}/comments?per_page=100&page={page}")
+                  if any(c.get("user", {}).get("login") == owner
+                         and c.get("author_association") == "OWNER"
+                         and marker in (c.get("body") or "").splitlines() for c in comments):
+                      return True
+                  if len(comments) < 100:
+                      return False
+                  page += 1
+
           scope_key = values.get("Scope key")
           if scope_key:
               page = 1
@@ -166,6 +182,84 @@ jobs:
               if len(files) < 100:
                   break
               page += 1
+
+          # Owner-originated PRs may record actual chat consent, including
+          # changes to this checker. Validate the record, not chat authenticity.
+          # External PR bodies are not trusted approval records.
+          def recorded_chat_approval(prefix):
+              owner = pr["base"]["repo"]["owner"]["login"]
+              owner_origin = (pr.get("user", {}).get("login") == owner
+                              and pr["head"]["repo"]["full_name"] == repository)
+              receipt = field_value(prefix + " approval evidence") or ""
+              return (owner_origin
+                      and field_value(prefix + " approved head") == pr["head"]["sha"]
+                      and re.fullmatch(r"CHAT: \d{4}-\d{2}-\d{2} \S.*", receipt))
+
+          if level == "Level 3" and approval == "APPROVED":
+              marker = f"APPROVE LEVEL 3 MERGE #{number} {pr['head']['sha']}"
+              if not recorded_chat_approval("Level 3") and not owner_approved(marker):
+                  errors.append("Exact-head Level 3 consent required: valid owner-originated chat record "
+                                "or direct repository-owner comment: " + marker)
+
+          # Keep approval for trust changes and structural feature/test removals
+          # in the existing Level 3 gate, rather than adding another check.
+          def protected_path(path):
+              return (path.startswith(("app/src/main/", "app/src/test/",
+                                       "app/src/androidTest/", "dashboard/",
+                                       "supabase/", "tests/", "ci/",
+                                       ".github/workflows/"))
+                      or path in {"app/build.gradle", "build.gradle", "settings.gradle",
+                                  "gradle.properties", "AGENTS.md", "GOVERNANCE.md",
+                                  "PROJECT_PROFILE.md", "RULE_INDEX.md",
+                                  "CHANGE_CONTROL_CONTRACT.md", "TESTING_CONTRACT.md",
+                                  "INTEGRATION_CONTRACT.md", "docs/ROADMAP.md"})
+
+          def protected_removal(item):
+              return (item.get("status") in {"removed", "renamed"}
+                      and protected_path(item.get("previous_filename") or item["filename"]))
+
+          def coverage_loss(item):
+              path = item["filename"]
+              if not path.startswith(("tests/", "app/src/test/", "app/src/androidTest/")):
+                  return False
+              if protected_removal(item):
+                  return True
+              if not item.get("deletions"):
+                  return False
+              patch = (item.get("patch") or "").splitlines()
+              removed = [line[1:] for line in patch if line.startswith("-") and not line.startswith("---")]
+              added = [line[1:] for line in patch if line.startswith("+") and not line.startswith("+++")]
+              if len(removed) != item["deletions"] or len(added) != item.get("additions", 0):
+                  return True
+              def named_cases(lines):
+                  cases = set()
+                  for line in lines:
+                      match = re.match(r"\s*(?:async\s+)?def\s+(test_\w+)\s*\(", line)
+                      if match:
+                          cases.add(("python", match.group(1)))
+                      match = re.match(r"""\s*(?:await\s+)?(?:test|it)\(\s*(['"])(.*?)\1""", line)
+                      if match:
+                          cases.add(("javascript", match.group(2)))
+                  return cases
+              def annotations(lines):
+                  return sum(bool(re.match(r"\s*@(?:org\.junit\.)?Test\b", line)) for line in lines)
+              return bool(named_cases(removed) - named_cases(added)) or annotations(removed) > annotations(added)
+
+          # Narrow structural checks are not a proof that every behavioral
+          # regression is covered by tests. Ordinary test additions remain routine.
+          assert protected_removal({"filename": "dashboard/recovery.js", "status": "removed"})
+          assert protected_removal({"filename": "notes.txt", "previous_filename": "tests/example.py", "status": "renamed"})
+          assert not protected_removal({"filename": "docs/old-note.md", "status": "removed"})
+          assert coverage_loss({"filename": "tests/example.py", "status": "modified",
+                                "deletions": 1, "additions": 0, "patch": "-def test_recovery():"})
+          assert not coverage_loss({"filename": "tests/example.py", "status": "modified",
+                                    "deletions": 0, "additions": 1, "patch": "+def test_recovery():"})
+          if level != "Level 3":
+              if any(path.startswith(".github/workflows/") for path in changed_files):
+                  errors.append("Workflow trust and required CI changes require Level 3 governance.")
+              for item in file_changes:
+                  if protected_removal(item) or coverage_loss(item):
+                      errors.append("Protected file or test coverage removal requires Level 3 review: " + item["filename"])
 
           # Compact FWH v1 business handoff. No new test/approval framework.
           # Core scope, rollback, approval and verification fields above still apply.
@@ -257,10 +351,145 @@ jobs:
                       errors.append("Use NONE, milestone: NEW: specific unproven behavior, "
                                     "or milestone: INVALIDATED: scenario; Prior evidence: reference; "
                                     "Changed boundary: concrete change or contradiction.")
+          # Shared verification maintenance is not a business construction task.
+          # The narrow path set cannot include product source, migrations, release
+          # helpers or feature tests. It still requires ordinary milestone metadata,
+          # explicit Level 3 approval and all four required checks.
+          def shared_ci_path(path):
+              return (path.startswith((".github/workflows/", "tests/ci/"))
+                      or path in {".github/pull_request_template.md", "GOVERNANCE.md",
+                                  "TESTING_CONTRACT.md", "docs/ROADMAP.md"})
+          platform_maintenance = (touches_runtime and feature_match is not None
+                                  and feature_match.group(1) == "FWH-PLATFORM"
+                                  and field_value("Construction task") == "N/A"
+                                  and level == "Level 3"
+                                  and all(shared_ci_path(path) for path in changed_files)
+                                  and all(shared_ci_path(item.get("previous_filename") or item["filename"])
+                                          for item in file_changes))
+          assert shared_ci_path("tests/ci/test_governance_completion.py")
+          assert not shared_ci_path("dashboard/app.js")
+          assert not shared_ci_path("supabase/migrations/change.sql")
+          assert not shared_ci_path("tests/dashboard/job-workspace.test.js")
+
+          # The approved December 14 architectural cleanup is not new feature
+          # construction. Permit only the two existing files needed to retire
+          # the completed fixed-package TEST pins; no other runtime paths.
+          health_delivery_paths = {
+              "supabase/functions/client-delivery/index.ts",
+              "tests/functions/client-delivery-hosted-cutover-off.test.mjs",
+          }
+          health_delivery_maintenance = (
+              scope_key == "fwh-health-batch-2"
+              and feature_milestone == "FWH-PLATFORM / FWH-AC1"
+              and lane == "FINISH"
+              and field_value("Construction task") == "N/A"
+              and level == "Level 3"
+              and pr.get("user", {}).get("login") == pr["base"]["repo"]["owner"]["login"]
+              and pr["head"]["repo"]["full_name"] == repository
+              and set(changed_files) == health_delivery_paths
+              and all(item.get("status") == "modified" and not item.get("previous_filename")
+                      for item in file_changes)
+          )
+
+          # During the bounded health plan, use its existing roadmap section
+          # as the one active scope. The PR cannot authorize itself by editing it.
+          def read_health_plan(repo_name, sha):
+              if not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+                  raise ValueError("Invalid health roadmap revision")
+              doc = github_json(f"https://api.github.com/repos/{repo_name}/contents/docs/ROADMAP.md?ref={sha}")
+              road = base64.b64decode(doc["content"]).decode("utf-8")
+              marker = "## Architectural health improvement plan —"
+              if marker not in road:
+                  return None
+              if road.count(marker) != 1:
+                  raise ValueError("Duplicated health plan")
+              block = road.split(marker, 1)[1].split("\n## ", 1)[0]
+              def health_field(label):
+                  matches = re.findall(rf"(?m)^- {re.escape(label)}: (.+)$", block)
+                  if len(matches) != 1:
+                      raise ValueError(f"Invalid health plan field: {label}")
+                  return matches[0].strip()
+              order = tuple(health_field("Health execution order").split(", "))
+              selected = health_field("Active health scope")
+              paths = tuple(health_field("Health allowed paths").split(", "))
+              if (not order or len(set(order)) != len(order)
+                      or not all(re.fullmatch(r"fwh-health-[a-z0-9-]+", key) for key in order)
+                      or selected not in (*order, "COMPLETE")):
+                  raise ValueError("Invalid health task sequence")
+              if selected == "COMPLETE":
+                  if paths != ("NONE",):
+                      raise ValueError("Completed health plan must have no allowed paths")
+              elif ("docs/ROADMAP.md" not in paths
+                      or any(not re.fullmatch(r"(?:[.A-Za-z0-9_-]+/)*[.A-Za-z0-9_-]+", p)
+                             and p != "supabase/migrations/*.sql" for p in paths)
+                      or any(".." in p.split("/") for p in paths)):
+                  raise ValueError("Invalid health task file boundaries")
+              return order, selected, paths
+
+          health_selected = False
+          try:
+              health = read_health_plan(repository, pr["base"]["sha"])
+              if health is not None:
+                  order, current, allowed_paths = health
+                  if current != "COMPLETE":
+                      urgent = (is_safety and level == "Level 3"
+                                and (outcome or "").startswith("URGENT: ")
+                                and "docs/ROADMAP.md" not in changed_files)
+                      if scope_key != current and not urgent:
+                          errors.append(f"Health plan selects {current}; do not start {scope_key!r}.")
+                      if scope_key == current:
+                          health_selected = (level == "Level 3" and
+                              (is_safety or (feature_match is not None
+                               and feature_match.group(1) == "FWH-PLATFORM"
+                               and lane == "FINISH" and field_value("Construction task") == "N/A")))
+                          if touches_runtime and not health_selected:
+                              errors.append("Selected health runtime work must use its existing Level 3 maintenance or safety route.")
+                          if any(not any(fnmatch.fnmatchcase(path, pattern) for pattern in allowed_paths)
+                                 for item in file_changes
+                                 for path in (item["filename"], item.get("previous_filename") or item["filename"])):
+                              errors.append("Changed path outside the selected health task boundary.")
+                          if current == "fwh-health-149":
+                              if touches_runtime and (not is_safety or not re.search(
+                                  r"https://github\.com/" + re.escape(repository) + r"/issues/149\b", outcome or "")):
+                                  errors.append("Issue 149 health work must retain the exact incident scope.")
+                              migrations = [item for item in file_changes
+                                            if item["filename"].startswith("supabase/migrations/")]
+                              if (len(migrations) > 1 or any(item["status"] != "added"
+                                      or not re.fullmatch(r"supabase/migrations/\d{14}_[A-Za-z0-9_]+\.sql", item["filename"])
+                                      for item in migrations)
+                                      or (migrations and "tests/supabase/phase_5_client_destination_proposal_gate.sql"
+                                          not in changed_files)):
+                                  errors.append("Issue 149 requires one additive migration with its existing regression; preserve history.")
+                  if "docs/ROADMAP.md" in changed_files:
+                      proposed = read_health_plan(pr["head"]["repo"]["full_name"], pr["head"]["sha"])
+                      if proposed is None or proposed[0] != order:
+                          errors.append("Do not remove or reorder the approved health sequence.")
+                      elif proposed != health:
+                          if current == "COMPLETE" or scope_key != current or level != "Level 3":
+                              errors.append("Health scope changes require the selected task and existing Level 3 approval.")
+                          elif proposed[1] == current:
+                              if changed_files != ["docs/ROADMAP.md"]:
+                                  errors.append("An approved health path adjustment must be roadmap-only.")
+                          else:
+                              successor = (*order, "COMPLETE")[order.index(current) + 1]
+                              if proposed[1] != successor:
+                                  errors.append(f"Finish {current} before advancing to {successor}.")
+                              for field in ("Activation evidence", "Acceptance evidence"):
+                                  value = field_value(field) or ""
+                                  prefixes = ("PASS: ",)
+                                  if field == "Activation evidence" and current != "fwh-health-149":
+                                      prefixes += ("N/A: ",)
+                                  if (not value.startswith(prefixes)
+                                          or not re.search(r"\b" + re.escape(current) + r"\b", value)
+                                          or not re.search(r"(?:docs/|https://github\.com/|#\d+)", value)):
+                                      errors.append(f"{field} must cite completion evidence for {current}.")
+          except (KeyError, TypeError, ValueError, UnicodeError) as exc:
+              errors.append(f"Cannot validate trusted health plan: {exc}")
+
           # Exactly one business construction task is selected on trusted main.
           # Read the PR base SHA rather than executing or trusting fork code.
-          # Safety incident and governance-only work retain their existing paths.
-          if touches_runtime and not is_safety:
+          # Safety incidents and approved narrow maintenance retain their boundaries.
+          if touches_runtime and not is_safety and not (platform_maintenance or health_delivery_maintenance or health_selected):
               task_id = field_value("Construction task")
               if not task_id:
                   errors.append("Business runtime PR must name Construction task from docs/ROADMAP.md.")
@@ -377,20 +606,11 @@ jobs:
               if not exception or not re.fullmatch(r"NECESSARY: \S.*; Remove when: \S.*", exception):
                   errors.append("Use Completion exception: NECESSARY: reason; Remove when: condition.")
               else:
-                  owner = pr["base"]["repo"]["owner"]["login"]
                   marker = f"APPROVE COMPLETION EXCEPTION #{number} {pr['head']['sha']}"
-                  page = 1
-                  while True:
-                      comments = github_json(f"https://api.github.com/repos/{repository}/issues/{number}/comments?per_page=100&page={page}")
-                      if any(c.get("user", {}).get("login") == owner and c.get("author_association") == "OWNER"
-                             and marker in (c.get("body") or "").splitlines() for c in comments):
-                          approved = True
-                          break
-                      if len(comments) < 100:
-                          break
-                      page += 1
+                  approved = recorded_chat_approval("Completion exception") or owner_approved(marker)
                   if not approved:
-                      errors.append("Independent repository-owner approval required on exact head: " + marker)
+                      errors.append("Exact-head completion-exception consent required: valid owner-originated "
+                                    "chat record or direct repository-owner comment: " + marker)
               if not approved:
                   errors.extend(path + ": " + result for path, result in findings if result != "incomplete operational diff")
 

@@ -300,7 +300,7 @@ function loginFixture() {
   f.context.currentUser=null;f.context.accessToken=null;f.context.workOrderRows=[];
   vm.runInContext(source('app.js').match(/async function fetchCurrentUser[\s\S]*?\n}\n/)[0],f.context);
   vm.runInContext(source('app.js').match(/loginForm\.addEventListener\('submit',[\s\S]*?\n}\);/)[0],f.context);
-  return {...f,submit:()=>submit({preventDefault(){}})};
+  return {...f,submit:(id)=>submit({preventDefault(){},submitter:id?{id}:undefined})};
 }
 
 test('login separates successful password Auth from failed initial work access',async()=>{
@@ -461,3 +461,45 @@ test('a changed Supervisor team scope clears all previously displayed job rows',
   assert.equal(f.context.workOrderRows.length, 0);
   assert.ok(f.calls.messages.some(x => x.includes('team scope changed')));
 });
+
+
+test('explicit password photo recovery allows verified Contractor without office calls or saved office session', async()=>{
+  const f=loginFixture();let galleryReads=0;
+  f.context.fetch=async url=>{
+    if(url.includes('/token'))return response({access_token:'recovery-access',refresh_token:'unused',expires_in:3600});
+    if(url.endsWith('/user'))return response({...user,email_confirmed_at:'2026-01-01',app_metadata:{role:'CONTRACTOR',organization_id:'test-org'}});
+    throw Error('Unexpected work request');
+  };
+  f.context.RecoveryGallery.show=async()=>{galleryReads++;};
+  await f.submit('recover-photos');
+  assert.equal(galleryReads,1);assert.equal(f.calls.list,0);assert.equal(f.storage.size,0);
+  assert.equal(f.run('recoveryOnlySession'),true);assert.equal(f.context.currentUser.app_metadata.role,'CONTRACTOR');
+});
+
+test('recovery-only Admin session cannot start shared work polling on focus or reconnect',async()=>{
+  const f=fixture();
+  f.run('recoveryOnlySession=true');
+  f.context.window.events.focus();f.context.window.events.online();
+  await f.run('refreshAdminViewAutomatically()');
+  assert.equal(f.timers.size,0);assert.equal(f.calls.list,0);
+});
+
+test('first-Contractor onboarding accepts an empty Admin roster but rejects malformed data', () => {
+  const f = fixture();
+  vm.runInContext(source('app.js').match(/function renderAssignableUsers[\s\S]*?\n}\n/)[0], f.context);
+  vm.runInContext(source('app.js').match(/function fillAssigneeSelect[\s\S]*?\n}\n/)[0], f.context);
+  assert.equal(f.context.currentUser.app_metadata.role, 'ADMIN');
+
+  assert.doesNotThrow(() => f.context.renderAssignableUsers([]));
+  assert.equal(f.get('assignee').disabled, true);
+  assert.deepEqual(f.get('assignee').options.map(option => option.value), ['']);
+
+  f.context.renderAssignableUsers(contractors);
+  assert.equal(f.get('assignee').disabled, false);
+  assert.deepEqual(f.get('assignee').options.map(option => option.value), ['', 'test-contractor']);
+
+  for (const malformed of [null, {}, 'not an array']) {
+    assert.throws(() => f.context.renderAssignableUsers(malformed), /No assignable Team users were returned/);
+  }
+});
+

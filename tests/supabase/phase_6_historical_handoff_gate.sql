@@ -130,7 +130,7 @@ $historical$;
 
 -- Exact active consent is separate from reassignment and does not yet enable
 -- changing a started job's team until the original-instance continuation gate.
-do $active_consent$
+create function pg_temp.active_consent_fixture(p_roster_first boolean) returns void language plpgsql as $active_consent$
 declare
   org uuid:=gen_random_uuid(); source_team uuid:=gen_random_uuid(); dest_team uuid:=gen_random_uuid();
   admin_id uuid:=gen_random_uuid(); supervisor_id uuid:=gen_random_uuid();
@@ -175,6 +175,42 @@ begin
   if receipt->>'outcome'<>'APPLIED' then raise exception 'Active consent fixture Start failed: %',receipt;end if;
   perform set_config('request.jwt.claims',jsonb_build_object('sub',supervisor_id,'session_id',supervisor_id,
     'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
+  -- A roster-only move must not alter the original work, run or assignment,
+  -- and still permits the original Contractor to consent to a separate handoff.
+  if p_roster_first then
+  declare
+    roster_revision uuid; roster_preview jsonb; roster_receipt jsonb;
+    roster_action uuid:=gen_random_uuid(); original_wo jsonb; original_assignment jsonb;
+  begin
+    select m.revision into roster_revision from private.contractor_team_memberships m
+      where m.organization_id=org and m.user_id=contractor_id;
+    select to_jsonb(w) into original_wo from public.work_orders w where id=wo;
+    select to_jsonb(a) into original_assignment from public.work_order_assignments a where id=assignment_id;
+    roster_preview:=public.review_contractor_roster_transfer(org,contractor_id,dest_team,roster_revision,'TEST');
+    if (roster_preview->>'active_assignments')::integer<>1 then
+      raise exception 'Expected one exact active roster assignment: %',roster_preview;end if;
+    denied:=false;
+    begin perform public.manage_reviewed_contractor_roster(gen_random_uuid(),org,contractor_id,dest_team,
+      roster_revision,'Stale review','TEST',repeat('0',64));
+    exception when serialization_failure then denied:=true;end;
+    if not denied then raise exception 'Stale roster review accepted';end if;
+    roster_receipt:=public.manage_reviewed_contractor_roster(roster_action,org,contractor_id,dest_team,
+      roster_revision,'Roster only','TEST',roster_preview->>'review_fingerprint');
+    if (select team_id from private.contractor_team_memberships where user_id=contractor_id)<>dest_team
+      or (select to_jsonb(w) from public.work_orders w where id=wo) is distinct from original_wo
+      or (select to_jsonb(a) from public.work_order_assignments a where id=assignment_id) is distinct from original_assignment
+      or not private.roster_retained_original_assignment(contractor_id,wo)
+      or roster_receipt is distinct from public.manage_reviewed_contractor_roster(roster_action,org,contractor_id,dest_team,
+        roster_revision,'Roster only','TEST',roster_preview->>'review_fingerprint') then
+      raise exception 'Reviewed active roster transfer lost exact assignment or replay';end if;
+    perform set_config('request.jwt.claims',jsonb_build_object('sub',contractor_id,'session_id',contractor_id,
+      'app_metadata',jsonb_build_object('role','CONTRACTOR','organization_id',org))::text,true);
+    if not private.can_read_work_order(wo) then raise exception 'Original Contractor lost assignment after roster transfer';end if;
+    perform private.guard_legacy_work_order(wo,'CONTRACTOR');
+    perform set_config('request.jwt.claims',jsonb_build_object('sub',supervisor_id,'session_id',supervisor_id,
+      'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
+  end;
+  end if;
   preview:=public.preview_work_order_team_handoff(wo,dest_team,'TEST');
   if preview->>'eligible'<>'false' or preview->>'consent_possible'<>'true'
     or preview->>'consent_status'<>'NOT_REQUESTED' then
@@ -247,10 +283,12 @@ begin
   begin perform public.respond_work_order_team_handoff_consent(consent_request_id,false);
   exception when invalid_parameter_value then denied:=true;end;
   if not denied then raise exception 'Consumed Contractor consent changed after office move';end if;
-  if private.contractor_current_team(contractor_id,org)<>source_team then
+  if private.contractor_current_team(contractor_id,org)<>(case when p_roster_first then dest_team else source_team end) then
     raise exception 'Handoff silently moved Contractor to another team';end if;
   if has_table_privilege('authenticated','private.work_order_team_handoff_consent_requests','SELECT')
     or has_table_privilege('authenticated','private.work_order_team_handoff_consent_requests','UPDATE') then
     raise exception 'Private team-handoff consent ledger exposed';end if;
 end;$active_consent$;
+select pg_temp.active_consent_fixture(false);
+select pg_temp.active_consent_fixture(true);
 rollback;
