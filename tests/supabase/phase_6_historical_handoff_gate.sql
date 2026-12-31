@@ -175,6 +175,40 @@ begin
   if receipt->>'outcome'<>'APPLIED' then raise exception 'Active consent fixture Start failed: %',receipt;end if;
   perform set_config('request.jwt.claims',jsonb_build_object('sub',supervisor_id,'session_id',supervisor_id,
     'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
+  -- A roster-only move must not alter the original work, run or assignment,
+  -- and still permits the original Contractor to consent to a separate handoff.
+  declare
+    roster_revision uuid; roster_preview jsonb; roster_receipt jsonb;
+    roster_action uuid:=gen_random_uuid(); original_wo jsonb; original_assignment jsonb;
+  begin
+    select revision into roster_revision from private.contractor_team_memberships
+      where organization_id=org and user_id=contractor_id;
+    select to_jsonb(w) into original_wo from public.work_orders w where id=wo;
+    select to_jsonb(a) into original_assignment from public.work_order_assignments a where id=assignment_id;
+    roster_preview:=public.review_contractor_roster_transfer(org,contractor_id,dest_team,roster_revision,'TEST');
+    if (roster_preview->>'active_assignments')::integer<>1 then
+      raise exception 'Expected one exact active roster assignment: %',roster_preview;end if;
+    denied:=false;
+    begin perform public.manage_reviewed_contractor_roster(gen_random_uuid(),org,contractor_id,dest_team,
+      roster_revision,'Stale review','TEST',repeat('0',64));
+    exception when serialization_failure then denied:=true;end;
+    if not denied then raise exception 'Stale roster review accepted';end if;
+    roster_receipt:=public.manage_reviewed_contractor_roster(roster_action,org,contractor_id,dest_team,
+      roster_revision,'Roster only','TEST',roster_preview->>'review_fingerprint');
+    if (select team_id from private.contractor_team_memberships where user_id=contractor_id)<>dest_team
+      or (select to_jsonb(w) from public.work_orders w where id=wo) is distinct from original_wo
+      or (select to_jsonb(a) from public.work_order_assignments a where id=assignment_id) is distinct from original_assignment
+      or not private.roster_retained_original_assignment(contractor_id,wo)
+      or roster_receipt is distinct from public.manage_reviewed_contractor_roster(roster_action,org,contractor_id,dest_team,
+        roster_revision,'Roster only','TEST',roster_preview->>'review_fingerprint') then
+      raise exception 'Reviewed active roster transfer lost exact assignment or replay';end if;
+    perform set_config('request.jwt.claims',jsonb_build_object('sub',contractor_id,'session_id',contractor_id,
+      'app_metadata',jsonb_build_object('role','CONTRACTOR','organization_id',org))::text,true);
+    if not private.can_read_work_order(wo) then raise exception 'Original Contractor lost assignment after roster transfer';end if;
+    perform private.guard_legacy_work_order(wo,'CONTRACTOR');
+    perform set_config('request.jwt.claims',jsonb_build_object('sub',supervisor_id,'session_id',supervisor_id,
+      'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
+  end;
   preview:=public.preview_work_order_team_handoff(wo,dest_team,'TEST');
   if preview->>'eligible'<>'false' or preview->>'consent_possible'<>'true'
     or preview->>'consent_status'<>'NOT_REQUESTED' then

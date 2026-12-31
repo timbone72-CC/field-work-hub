@@ -44,20 +44,27 @@ begin
  values(org,tier1,team_a),(org,tier2,team_a);
 
  perform set_config('request.jwt.claims',
-   jsonb_build_object('sub',admin_user,'session_id',admin_user)::text,true);
+   jsonb_build_object('sub',admin_user,'session_id',admin_user,'app_metadata',jsonb_build_object('role','ADMIN','organization_id',org))::text,true);
  denied:=false;
  begin perform public.office_contractor_roster_snapshot(org,'TEST',null,25);
  exception when insufficient_privilege then denied:=true;end;
  if not denied then raise exception 'Admin read Supervisor roster';end if;
  perform set_config('request.jwt.claims',
-   jsonb_build_object('sub',tier1,'session_id',tier1)::text,true);
+   jsonb_build_object('sub',tier1,'session_id',tier1,'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
  denied:=false;
  begin perform public.office_contractor_roster_snapshot(org,'TEST',null,25);
  exception when insufficient_privilege then denied:=true;end;
  if not denied then raise exception 'Tier1 read Tier2 roster';end if;
+ denied:=false;
+ begin perform public.office_manageable_people_list(org,'TEST',null,25);
+ exception when insufficient_privilege then denied:=true;end;
+ if not denied then raise exception 'Tier1 read managed accounts';end if;
 
  perform set_config('request.jwt.claims',
-   jsonb_build_object('sub',tier2,'session_id',tier2)::text,true);
+   jsonb_build_object('sub',tier2,'session_id',tier2,'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
+ if (select count(*) from public.office_manageable_people_list(org,'TEST',null,25))<>2
+   or exists(select 1 from public.office_manageable_people_list(org,'TEST',null,25) p where p.user_id not in (admin_user,placed_a))
+   then raise exception 'Tier2 account scope incorrect';end if;
  output:=public.office_contractor_roster_snapshot(org,'TEST',null,25);
  if jsonb_array_length(output->'contractors')<>2
    or not exists(select 1 from jsonb_array_elements(output->'contractors') r
@@ -87,7 +94,7 @@ begin
  if not denied then raise exception 'Revoked Tier2 grant retained unplaced visibility';end if;
 
  perform set_config('request.jwt.claims',
-   jsonb_build_object('sub',tier3,'session_id',tier3)::text,true);
+   jsonb_build_object('sub',tier3,'session_id',tier3,'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
  output:=public.office_contractor_roster_snapshot(org,'TEST',null,1);
  if jsonb_array_length(output->'contractors')<>1 or output->>'next_after' is null
    then raise exception 'Tier3 roster paging failed';end if;
@@ -111,6 +118,28 @@ begin
  output:=public.office_contractor_roster_snapshot(org,'TEST',null,50);
  if exists(select 1 from jsonb_array_elements(output->'contractors') r
    where r->>'user_id'=placed_a::text) then raise exception 'Disabled Contractor leaked';end if;
+ if not exists(select 1 from public.office_manageable_people_list(org,'TEST',null,25) p
+   where p.user_id=placed_a and not p.work_active and p.can_restore) then
+   raise exception 'Managed disabled Contractor not visible for restoration';end if;
+ update private.account_work_access set suspension_authority='OWNER' where user_id=placed_a;
+ if not exists(select 1 from public.office_manageable_people_list(org,'TEST',null,25) p
+   where p.user_id=placed_a and not p.can_restore) then
+   raise exception 'Manager offered Owner restoration';end if;
+ update public.organizations set contractor_seat_limit=10 where id=org;
+ perform set_config('request.jwt.claims',jsonb_build_object('sub',tier3,'session_id',tier3,
+   'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
+ select invitation_id into cursor_id from public.admin_reserve_contractor_invitation_for_team(team_b,
+   'tier3-recruit-'||gen_random_uuid()||'@example.invalid','Tier3 fixture');
+ if not exists(select 1 from public.contractor_invitations where id=cursor_id and team_id=team_b)
+   or not exists(select 1 from public.admin_list_pending_contractor_invitations() where invitation_id=cursor_id)
+   then raise exception 'Tier3 recruitment did not bind exact team';end if;
+ perform public.admin_begin_contractor_invitation_cancel(cursor_id);
+ perform set_config('request.jwt.claims',jsonb_build_object('sub',tier2,'session_id',tier2,
+   'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
+ denied:=false;
+ begin perform public.admin_reserve_contractor_invitation_for_team(team_a,'tier2-denied@example.invalid','Denied');
+ exception when insufficient_privilege then denied:=true;end;
+ if not denied then raise exception 'Tier2 recruited Contractor';end if;
  execute 'set local role authenticated';
  denied:=false;
  begin perform count(*) from private.contractor_team_memberships;
