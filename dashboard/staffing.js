@@ -544,6 +544,7 @@ async function showScopedStaffingPortal(organizationId) {
   card.querySelector('#staffing-account').textContent = currentUser.email || 'Supervisor account';
   if (snapshot) { staffingRender(); staffingRenderRoster(); }
   staffingRenderWork();
+  if(NotificationCenter.hasLinkedAlert?.()) await openSupervisorWorkWorkspace();
 }
 // Switch to the existing office job workspace only after a fresh server scope
 // read, bounded work list and eligible contractor list succeed for this actor.

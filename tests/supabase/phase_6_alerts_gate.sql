@@ -31,6 +31,9 @@ begin
    where x.value->>'work_order_id'=w::text
     and x.value->>'type'='ASSIGNMENT_NEEDS_ACCEPT' limit 1;
  if issue_id is null then raise exception 'New, unacknowledged assignment lacks alert';end if;
+ if public.admin_alert_target(issue_id)->>'work_order_id' is distinct from w::text
+   or public.admin_alert_target(gen_random_uuid()) ? 'work_order_id'
+ then raise exception 'Opaque alert target did not enforce exact current scope';end if;
  if exists(select 1 from jsonb_array_elements(feed->'alerts') a
      where a.value->>'work_order_id'=w::text and a.value->>'type'='ACCEPT_REMINDER')
  then raise exception '24 hour reminder fired immediately without delay';end if;
@@ -95,10 +98,32 @@ begin
  exception when insufficient_privilege then denied:=true;end;
  if not denied then raise exception 'Contractor read office preferences';end if;
  denied:=false;
+ begin perform public.admin_alert_target(issue_id);
+ exception when insufficient_privilege then denied:=true;end;
+ if not denied then raise exception 'Contractor opened office alert target';end if;
+ denied:=false;
  begin perform public.admin_alert_receipt_action(gen_random_uuid(),issue_id,null,
    'ACKNOWLEDGE',null);
  exception when insufficient_privilege then denied:=true;end;
  if not denied then raise exception 'Contractor marked office issue read';end if;
+ execute 'reset role';
+ -- Existing alert ledger, disposable-only synthetic events: the newest
+ -- resolved issues must not occupy the current feed's 25 eligible slots.
+ for i in 1..26 loop
+   perform private.admin_alert_sync_fact(w,current_run,'APP_OR_SYNC_PROBLEM','active-page-'||i,'v1');
+ end loop;
+ for i in 1..30 loop
+   act:=private.admin_alert_sync_fact(w,current_run,'APP_OR_SYNC_PROBLEM','closed-page-'||i,'v1');
+   update private.admin_alert_issues set resolved_at=clock_timestamp() where id=act;
+ end loop;
+ perform set_config('request.jwt.claims',token,true);
+ execute 'set local role authenticated';
+ feed:=public.admin_alert_list(25,null,null);
+ if jsonb_array_length(feed->'alerts')<>25 or feed->'next_cursor'='null'::jsonb
+ then raise exception 'Resolved issues starved eligible paging: %',feed;end if;
+ feed:=public.admin_alert_list(25,(feed->'next_cursor'->>'at')::timestamptz,
+    (feed->'next_cursor'->>'issue_id')::uuid);
+ if jsonb_array_length(feed->'alerts')<1 then raise exception 'Second eligible page disappeared';end if;
  execute 'reset role';
  -- The worker has no subscription to send to by default; deliberately
  -- unconfigured push runtime cannot produce or claim outgoing notifications.
@@ -130,7 +155,7 @@ declare
  org uuid:='00000000-0000-0000-0000-000000000001';
  admin_id uuid:='00000000-0000-0000-0000-000000000010';
  contractor uuid:='00000000-0000-0000-0000-000000000011';
- wo uuid; run uuid; instance uuid; action uuid; device uuid:=gen_random_uuid();
+ wo uuid; run uuid; instance uuid; rev uuid; action uuid; device uuid:=gen_random_uuid();
  pref jsonb; enrollment jsonb; claim jsonb; finished jsonb; prepared jsonb;
  adminjwt text;workerjwt text;
 begin
@@ -163,6 +188,7 @@ begin
     'total',jsonb_build_object('enabled',false,'minimum',0),'items','[]'::jsonb)) x;
  execute 'reset role';
  select current_run_id into run from public.work_orders where id=wo;
+ select (requirement_snapshot->>'revision')::uuid into rev from public.work_order_runs where id=run;
  select id into instance from public.work_order_assignments where run_id=run
    and assignment_ended_at is null;
  perform set_config('request.jwt.claims',jsonb_build_object('role','service_role')::text,true);
@@ -194,6 +220,26 @@ begin
       and a->>'acknowledgment_received_at' is not null)
  then raise exception 'Push send invented contractor human Accept';end if;
  execute 'reset role';
+ -- The actual action engine rejects a reported clock conflict, then accepts
+ -- a corrected action for the same immutable assignment. No offline guess.
+ perform set_config('request.jwt.claims',workerjwt,true);
+ execute 'set local role authenticated';
+ prepared:=public.accept_field_action_v4(gen_random_uuid(),wo,run,instance,'START',
+   to_char(now()+interval '1 hour','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+   rev,null,'');
+ execute 'reset role';
+ if prepared->>'reason'<>'CLOCK_REVIEW' or not exists(select 1 from private.admin_alert_issues
+   where work_order_id=wo and alert_type='APP_OR_SYNC_PROBLEM' and resolved_at is null)
+ then raise exception 'Reported sync conflict not represented: %',prepared;end if;
+ execute 'set local role authenticated';
+ prepared:=public.accept_field_action_v4(gen_random_uuid(),wo,run,instance,'START',
+   to_char(now(),'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+   rev,null,'');
+ execute 'reset role';
+ if prepared->>'outcome'<>'APPLIED' or exists(select 1 from private.admin_alert_issues
+   where work_order_id=wo and alert_type='APP_OR_SYNC_PROBLEM' and resolved_at is null)
+ then raise exception 'Verified same-assignment resolution did not reconcile alert: %',prepared;end if;
+
  if has_function_privilege('authenticated','public.service_claim_admin_push(uuid)','EXECUTE')
   or has_function_privilege('anon','public.service_prepare_admin_push(uuid,integer)','EXECUTE')
   or has_table_privilege('authenticated','private.admin_notification_outbox','SELECT')

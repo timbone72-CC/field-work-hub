@@ -1,0 +1,25 @@
+name: TEST Admin notification tick
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: fwh-test-admin-push
+  cancel-in-progress: false
+jobs:
+  tick:
+    if: github.ref == 'refs/heads/main' && vars.FWH_TEST_ADMIN_PUSH_SCHEDULER_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Run existing scoped notification worker
+        env:
+          PUSH_SECRET: ${{ secrets.FWH_TEST_ADMIN_PUSH_WORKER_SECRET }}
+        run: |
+          test -n "$PUSH_SECRET"
+          curl --silent --show-error --fail --max-time 180 \
+            -H "Content-Type: application/json" \
+            -H "x-fwh-push-secret: $PUSH_SECRET" \
+            --data '{"operation":"tick"}' \
+            'https://vyocaujuwrivoqynvitm.supabase.co/functions/v1/admin-web-push' >/dev/null

@@ -685,6 +685,7 @@ function renderSignedIn(rows, users, organizationId) {
   JobWorkspace.populateContractors(users);
   renderWorkOrders(rows, organizationId);
   if(document.getElementById('notification-center').open) NotificationCenter.load();
+  NotificationCenter.openLinkedAlert?.();
   Promise.all([createPhotos.reloadTemplates(), editPhotos.reloadTemplates()]).then(fillWorkTypes).catch(e => setCreateStatus(e.message, true));
 }
 

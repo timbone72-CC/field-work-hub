@@ -25,11 +25,13 @@ const NotificationCenter=(()=>{
     el('notification-push-disable').disabled=true;
     el('notification-org-timezone').value='';
     el('notification-timezone-save').disabled=true;
+    if(el('notification-next')){el('notification-next').disabled=true;delete el('notification-next').dataset.cursor;delete el('notification-next').dataset.page;}
   }
   function reset(){
     seq++;settings=null;issues=[];busy=false;owner='';organization='';
     fetching=false;fetchingToken=null;
     clearDisplayed();
+    if(el('notification-unread-only'))el('notification-unread-only').checked=false;
     el('notification-status').textContent='';
     el('notification-org-timezone').value='America/Chicago';
     el('notification-push-status').textContent=
@@ -129,10 +131,11 @@ const NotificationCenter=(()=>{
     el('notification-count').textContent=
       issues.filter(x=>x.current&&!x.acknowledged).length+
       ' current unread alerts in this bounded view';
-    const currentIssues=issues.filter(item=>item.current);
+    const unreadOnly=!!el('notification-unread-only')?.checked;
+    const currentIssues=issues.filter(item=>item.current&&(!unreadOnly||!item.acknowledged));
     if(currentIssues.length===0){
       const p=document.createElement('p');p.className='muted';
-      p.textContent='No current alerts in the latest server-evaluated work orders.';
+      p.textContent=unreadOnly?'No current unread alerts on this page.':'No current alerts in the latest server-evaluated work orders.';
       host.append(p);return;
     }
     const list=document.createElement('ol');
@@ -147,7 +150,7 @@ const NotificationCenter=(()=>{
       const actions=document.createElement('div');actions.className='workspace-navigation';
       const open=document.createElement('button');open.type='button';
       open.className='secondary';open.textContent='Open work order';
-      open.addEventListener('click',()=>JobWorkspace.choose(item.work_order_id));
+      open.addEventListener('click',()=>{document.querySelector('[data-fwh-go=work]')?.click();JobWorkspace.choose(item.work_order_id);});
       const acknowledge=document.createElement('button');acknowledge.type='button';
       acknowledge.className='secondary';acknowledge.textContent='Acknowledge';
       acknowledge.disabled=!!item.acknowledged;
@@ -165,7 +168,7 @@ const NotificationCenter=(()=>{
     }
     host.append(list);
   }
-  async function load(force=false){
+  async function load(force=false,cursor=null){
     if(!accessToken||!currentUser)return;
     // Auto-refresh and opening Alerts may overlap. Coalesce simultaneous
     // reads for the SAME active session; a deliberate refresh or a saved
@@ -173,6 +176,8 @@ const NotificationCenter=(()=>{
     const sameActor=owner===currentUser.id
       && organization===(currentUser.app_metadata?.organization_id||'');
     if(fetching&&!force&&fetchingToken===accessToken&&sameActor)return;
+    const page=cursor||(!force&&sameActor&&el('notification-next')?.dataset.page
+      ?JSON.parse(el('notification-next').dataset.page):null);
     const n=++seq,token=accessToken;
     owner=currentUser.id;organization=currentUser.app_metadata?.organization_id||'';
     fetching=true;fetchingToken=token;
@@ -199,7 +204,7 @@ const NotificationCenter=(()=>{
       await PushDevice.reconcilePending().catch(()=>{});
       if(!current(n,token))return;
       const list=await rpc('admin_alert_list',{
-        p_limit:25,p_after_created:null,p_after_issue:null},token);
+        p_limit:25,p_after_created:page?.at||null,p_after_issue:page?.issue_id||null},token);
       if(!current(n,token))return;
       if(list.organization_id!==organization||!Array.isArray(list.alerts)
         ||list.alerts.length>25)
@@ -219,6 +224,13 @@ const NotificationCenter=(()=>{
       if(!PushDevice.supported())
         el('notification-push-status').textContent+=
           ' This browser/device is not in the supported Chrome/Edge enrollment set.';
+      if(el('notification-next')){
+        if(page)el('notification-next').dataset.page=JSON.stringify(page);
+        if(list.next_cursor){
+          el('notification-next').dataset.cursor=JSON.stringify(list.next_cursor);
+          el('notification-next').disabled=false;
+        }
+      }
       renderSettings();renderAlerts();
       status('Loaded current server facts. Unobserved offline phone state is not interpreted as an error.');
     }catch(error){if(current(n,token))status('Notification status unavailable: '+error.message);}
@@ -236,12 +248,44 @@ const NotificationCenter=(()=>{
       status('Save outcome unconfirmed. Reload before trying again. '+error.message);}
     finally{busy=false;}
   }
+  function hasLinkedAlert(){
+    return new URLSearchParams(location.search).has('alert');
+  }
+  async function openLinkedAlert(){
+    if(!hasLinkedAlert()||!accessToken||!currentUser)return;
+    const url=new URL(location.href),id=url.searchParams.get('alert');
+    // Consume the opaque link once; do not keep it across account changes.
+    url.searchParams.delete('alert');history.replaceState(null,'',url.href);
+    const epoch=adminSessionEpoch,token=accessToken,actor=currentUser.id;
+    const org=currentUser.app_metadata?.organization_id;
+    const stillCurrent=()=>epoch===adminSessionEpoch&&token===accessToken
+      &&actor===currentUser?.id&&org===currentUser?.app_metadata?.organization_id;
+    try{
+      if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+        throw Error('Invalid alert');
+      const target=await rpc('admin_alert_target',{p_issue:id},token);
+      if(!stillCurrent())return;
+      if(target.organization_id!==org||!target.work_order_id)throw Error('Unavailable');
+      document.querySelector('[data-fwh-go=work]')?.click();
+      JobWorkspace.choose(target.work_order_id);
+    }catch{
+      if(stillCurrent()){
+        document.querySelector('[data-fwh-go=work]')?.click();
+        el('job-list-status').textContent='This alert is no longer available for your current work access.';
+      }
+    }
+  }
   function init(){
     reset();
     el('notification-center').addEventListener('toggle',()=>{
       if(el('notification-center').open&&accessToken)load();
     });
-    el('notification-refresh').addEventListener('click',load);
+    el('notification-refresh').addEventListener('click',()=>load(true));
+    el('notification-unread-only').addEventListener('change',renderAlerts);
+    el('notification-next').addEventListener('click',()=>{
+      const cursor=el('notification-next').dataset.cursor;
+      if(cursor)load(true,JSON.parse(cursor));
+    });
     el('notification-push-enable').addEventListener('click',async()=>{
       if(busy||!settings?.push_ready||!PushDevice.supported())return;
       const klass=el('notification-device-class').value;
@@ -269,6 +313,6 @@ const NotificationCenter=(()=>{
           settings.organization_timezone_revision||null,p_timezone:timezone});
     });
   }
-  return {init,reset,load};
+  return {init,reset,load,hasLinkedAlert,openLinkedAlert};
 })();
 document.addEventListener('DOMContentLoaded',NotificationCenter.init);
