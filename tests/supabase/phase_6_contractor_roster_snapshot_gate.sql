@@ -9,7 +9,7 @@ declare
  placed_a uuid:=gen_random_uuid(); placed_b uuid:=gen_random_uuid();
  unplaced uuid:=gen_random_uuid(); other_user uuid:=gen_random_uuid();
  actor uuid; worker uuid; role_name text;
- output jsonb; denied boolean; cursor_id uuid; busy_wo uuid;
+ output jsonb; denied boolean; cursor_id uuid; busy_wo uuid; invited uuid:=gen_random_uuid(); invite_email text;
 begin
  insert into public.organizations(id,name) values(org,'ROSTER SNAPSHOT'),(other_org,'ROSTER FOREIGN');
  insert into public.admin_teams(id,organization_id,name)
@@ -128,12 +128,27 @@ begin
  update public.organizations set contractor_seat_limit=10 where id=org;
  perform set_config('request.jwt.claims',jsonb_build_object('sub',tier3,'session_id',tier3,
    'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
- select invitation_id into cursor_id from public.admin_reserve_contractor_invitation_for_team(team_b,
-   'tier3-recruit-'||gen_random_uuid()||'@example.invalid','Tier3 fixture');
+ invite_email:='tier3-recruit-'||gen_random_uuid()||'@example.invalid';
+ select invitation_id into cursor_id from public.admin_reserve_contractor_invitation_for_team(team_b,invite_email,'Tier3 fixture');
  if not exists(select 1 from public.contractor_invitations where id=cursor_id and team_id=team_b)
    or not exists(select 1 from public.admin_list_pending_contractor_invitations() where invitation_id=cursor_id)
    then raise exception 'Tier3 recruitment did not bind exact team';end if;
+ insert into auth.users(id,email,email_confirmed_at,raw_app_meta_data,raw_user_meta_data)
+   values(invited,invite_email,now(),jsonb_build_object('role','CONTRACTOR','organization_id',org),
+     jsonb_build_object('team_invitation_id',cursor_id));
+ insert into auth.sessions(id,user_id) values(invited,invited);
+ perform public.team_finalize_contractor_invitation(cursor_id,'SENT',invited);
+ perform set_config('request.jwt.claims',jsonb_build_object('sub',invited,'session_id',invited,
+   'app_metadata',jsonb_build_object('role','CONTRACTOR','organization_id',org))::text,true);
+ perform public.complete_contractor_invitation_activation();
+ if not exists(select 1 from private.contractor_team_memberships where user_id=invited and team_id=team_b and active)
+   then raise exception 'Tier3 invitation activation lost fixed team';end if;
+ perform set_config('request.jwt.claims',jsonb_build_object('sub',tier3,'session_id',tier3,
+   'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
+ select invitation_id into cursor_id from public.admin_reserve_contractor_invitation_for_team(team_a,
+   'tier3-cancel-'||gen_random_uuid()||'@example.invalid','Cancel fixture');
  perform public.admin_begin_contractor_invitation_cancel(cursor_id);
+ perform public.team_finalize_contractor_invitation_cancel(cursor_id,'CANCELLED');
  perform set_config('request.jwt.claims',jsonb_build_object('sub',tier2,'session_id',tier2,
    'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
  denied:=false;

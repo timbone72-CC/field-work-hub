@@ -288,7 +288,8 @@ function ownerCreateConsole() {
     <details><summary>Reviewed work-order team handoff</summary>
       <p class="muted">Use the exact ID of a work order you are authorized to handle. This control does not list customer work or display photos.</p>
       <form id="owner-handoff-form" class="admin-form">
-        <label>Exact work order ID<input id="owner-handoff-wo" required></label>
+        <label>Work order (choose an already loaded job or enter its exact ID)<input id="owner-handoff-wo" list="owner-handoff-known" required></label>
+        <datalist id="owner-handoff-known"></datalist>
         <label>Destination team<select id="owner-handoff-team" required></select></label>
         <label>Handoff reason<input id="owner-handoff-reason" required maxlength="1000"></label>
         <button type="submit">Review handoff</button>
@@ -308,6 +309,15 @@ function ownerCreateConsole() {
   section.querySelector('#owner-reauth-dialog').addEventListener('cancel', event => {
     event.preventDefault();
     if (!ownerFreshPrompt?.busy) ownerFinishFreshPrompt(false);
+  });
+  section.querySelector('#owner-handoff-wo').addEventListener('focus',()=>{
+    const list=section.querySelector('#owner-handoff-known');
+    list.replaceChildren();
+    for (const row of workOrderRows) {
+      if (!row.id) continue;
+      const option=document.createElement('option');option.value=row.id;option.label=row.wo_number||row.id;
+      list.append(option);
+    }
   });
   section.querySelector('#owner-handoff-form').addEventListener('submit',event=>{event.preventDefault();void ownerPreviewHandoff();});
   section.querySelector('#owner-office-refresh').addEventListener('click', () => void loadOwnerConsole(true));

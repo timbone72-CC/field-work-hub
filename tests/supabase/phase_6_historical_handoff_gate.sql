@@ -130,7 +130,7 @@ $historical$;
 
 -- Exact active consent is separate from reassignment and does not yet enable
 -- changing a started job's team until the original-instance continuation gate.
-do $active_consent$
+create function pg_temp.active_consent_fixture(p_roster_first boolean) returns void language plpgsql as $active_consent$
 declare
   org uuid:=gen_random_uuid(); source_team uuid:=gen_random_uuid(); dest_team uuid:=gen_random_uuid();
   admin_id uuid:=gen_random_uuid(); supervisor_id uuid:=gen_random_uuid();
@@ -177,6 +177,7 @@ begin
     'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
   -- A roster-only move must not alter the original work, run or assignment,
   -- and still permits the original Contractor to consent to a separate handoff.
+  if p_roster_first then
   declare
     roster_revision uuid; roster_preview jsonb; roster_receipt jsonb;
     roster_action uuid:=gen_random_uuid(); original_wo jsonb; original_assignment jsonb;
@@ -209,6 +210,7 @@ begin
     perform set_config('request.jwt.claims',jsonb_build_object('sub',supervisor_id,'session_id',supervisor_id,
       'app_metadata',jsonb_build_object('role','SUPERVISOR','organization_id',org))::text,true);
   end;
+  end if;
   preview:=public.preview_work_order_team_handoff(wo,dest_team,'TEST');
   if preview->>'eligible'<>'false' or preview->>'consent_possible'<>'true'
     or preview->>'consent_status'<>'NOT_REQUESTED' then
@@ -281,10 +283,12 @@ begin
   begin perform public.respond_work_order_team_handoff_consent(consent_request_id,false);
   exception when invalid_parameter_value then denied:=true;end;
   if not denied then raise exception 'Consumed Contractor consent changed after office move';end if;
-  if private.contractor_current_team(contractor_id,org)<>source_team then
+  if private.contractor_current_team(contractor_id,org)<>(case when p_roster_first then dest_team else source_team end) then
     raise exception 'Handoff silently moved Contractor to another team';end if;
   if has_table_privilege('authenticated','private.work_order_team_handoff_consent_requests','SELECT')
     or has_table_privilege('authenticated','private.work_order_team_handoff_consent_requests','UPDATE') then
     raise exception 'Private team-handoff consent ledger exposed';end if;
 end;$active_consent$;
+select pg_temp.active_consent_fixture(false);
+select pg_temp.active_consent_fixture(true);
 rollback;
