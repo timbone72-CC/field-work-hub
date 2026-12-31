@@ -181,8 +181,8 @@ begin
     roster_revision uuid; roster_preview jsonb; roster_receipt jsonb;
     roster_action uuid:=gen_random_uuid(); original_wo jsonb; original_assignment jsonb;
   begin
-    select revision into roster_revision from private.contractor_team_memberships
-      where organization_id=org and user_id=contractor_id;
+    select m.revision into roster_revision from private.contractor_team_memberships m
+      where m.organization_id=org and m.user_id=contractor_id;
     select to_jsonb(w) into original_wo from public.work_orders w where id=wo;
     select to_jsonb(a) into original_assignment from public.work_order_assignments a where id=assignment_id;
     roster_preview:=public.review_contractor_roster_transfer(org,contractor_id,dest_team,roster_revision,'TEST');
