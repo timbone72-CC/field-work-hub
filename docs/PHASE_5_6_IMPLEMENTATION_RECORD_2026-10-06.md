@@ -1,7 +1,6 @@
 # Phase 5–6 dashboard workflow — implementation record
 
-**6F-T03 source candidate (2026-12-30):** Scoped manager work-access review, Tier 3 fixed-team Contractor invitations, reviewed active roster transfer preserving exact assignments, and recent Owner handoff via existing authorities. Prior acceptance unchanged. Required CI and later TEST activation/acceptance remain separate; no live changes.
-
+**6F-T03 COMPLETE (2026-12-31 TEST):** [#167 activation](https://github.com/timbone72-CC/field-work-hub/pull/167#issuecomment-8243994589) and [acceptance](https://github.com/timbone72-CC/field-work-hub/pull/167#issuecomment-8259538755) PASS: scoped recruitment, roster/assignment retention, disable/restore, Owner unsafe-handoff denial and audited undispatched transfer. Prior evidence intact; fixtures retained. No production/APK change. Two non-blocking message-placement issues recorded. Next 6E-T01 evidence reconciliation; #144 stays draft.
 
 Scope key: `dashboard-workflow-enhancement-plan`. Overall change classification: **Level 3**.
 **This is the single authoritative CURRENT Phase 5/6 implementation/handoff record.** Its entire previous text has been frozen without modification in the historical archives indexed below. Read current facts here before acting on older dated “next”, “pending” or “PASS” statements in archived entries. Reconcile this summary with current GitHub, required deployed TEST facts and approved phase plans rather than assuming that a recorded snapshot is live truth. Applicable governance/contracts remain authoritative.
@@ -10,7 +9,7 @@ Scope key: `dashboard-workflow-enhancement-plan`. Overall change classification:
 
 **TEST operational acceptance PASS:** [PR #165 deployment](https://github.com/timbone72-CC/field-work-hub/pull/165#issuecomment-8236480926), approved head `2a26df1a99c545d7df00c72bb58579d3cda1daac`, merged/deployed `ad1303d09167d5788184e51872da33c8f04195b5`, rollback `00ba3f1c311ba0e89ba661bb0dca71ac601aec95`. [Actual acceptance](https://github.com/timbone72-CC/field-work-hub/pull/165#issuecomment-8239206786) and [expiration follow-up](https://github.com/timbone72-CC/field-work-hub/pull/165#issuecomment-8242235942): first Contractor setup, privately received photo, reviewed disable, READY one-member grant, email receipt/explicit exchange/preview/JPEG, office denial, replay and expired link rejection. Stale session denied at ~66 minutes; current server 30-minute condition and exact-head CI 31-minute denial verified, not an exact live boundary measurement. Separate Admin sign-in passed; shared password-reset branch preserved, no live reset claim. Retain disabled disposable fixture and grant; leave TEST recovery enabled. No production, Android publication, cleanup or account changes in closeout. Credential rotation remains pre-commercial; recovery sign-in heading usability noted, no UI change.
 
-**Next 6F-T03:** reconcile existing tier/handoff/disable/cutoff/historical recovery and original-device retention evidence before identifying genuine remaining gaps. Credit this exact grant/disable path once. Do not assume the whole 6F/AC3 is accepted. #116 deferred, #121 planning only, #144 unmerged.
+**Historical 6F-T03 selection:** superseded by the completed December 31 checkpoint above. Credit prior grant/disable and retention evidence once; AC3 is not yet accepted. #116 deferred, #121 planning only, #144 unmerged.
 
 ## November 28 — 6F-T01 complete; 6F-T02 selected (historical)
 
