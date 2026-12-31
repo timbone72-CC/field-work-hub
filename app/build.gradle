@@ -23,9 +23,9 @@ android {
         minSdk 26
         targetSdk 36
         // Normal guarded cleanup update; paired evidence-preserving recovery.
-        versionCode (recoveryBuild ? 51 : 50)
-        versionName (recoveryBuild ? '0.5-phase5-cleanup-v51-recovery-internal'
-                                   : '0.5-phase5-cleanup-v50-test-internal')
+        versionCode (recoveryBuild ? 53 : 52)
+        versionName (recoveryBuild ? '0.5-phase6e-alerts-v53-recovery-internal'
+                                   : '0.5-phase6e-alerts-v52-test-internal')
         buildConfigField 'boolean', 'FIELD_SYNC_ENABLED', recoveryBuild ? 'false' : 'true'
         buildConfigField 'boolean', 'CLEANUP_READINESS_POLLING_ENABLED', recoveryBuild ? 'false' : 'true'
         buildConfigField 'boolean', 'AUTOMATIC_CLEANUP_ENABLED', recoveryBuild ? 'false' : 'true'

@@ -19,7 +19,7 @@ signer=re.search(r'certificate SHA-256 digest:\s*([0-9a-fA-F]+)',cert).group(1).
 expected='1bbff192f97a8a24c6f812d77df6847eb9759b3afb3c4b210d9e6c251f4eecfe'
 assert signer==expected
 assert "name='com.inandout.fieldphotoprep.team.internal'" in badging
-assert ("versionCode='51'" if recovery else "versionCode='50'") in badging
+assert ("versionCode='53'" if recovery else "versionCode='52'") in badging
 build_config=next(Path('app/build/generated').rglob('BuildConfig.java')).read_text()
 assert ('FIELD_SYNC_ENABLED = false' if recovery else 'FIELD_SYNC_ENABLED = true') in build_config
 assert ('AUTOMATIC_CLEANUP_ENABLED = false' if recovery else 'AUTOMATIC_CLEANUP_ENABLED = true') in build_config
@@ -41,7 +41,7 @@ out=Path('phase5-artifacts')/variant;out.mkdir(parents=True,exist_ok=True)
 filename=f'Field-Work-Hub-0.5-Phase5-{variant}-{head[:7]}.apk'
 shutil.copyfile(apk,out/filename)
 identity={'runtime_head':head,'variant':variant,'file':filename,'sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),
-          'package':'com.inandout.fieldphotoprep.team.internal','signer_sha256':signer,'version_code':51 if recovery else 50,
+          'package':'com.inandout.fieldphotoprep.team.internal','signer_sha256':signer,'version_code':53 if recovery else 52,
           'room_version':room_version,'room_schema_blobs':room_schema_blobs,'field_sync_enabled':not recovery,'private_photo_network_enabled':not recovery,'cleanup_readiness_polling_enabled':not recovery,'automatic_cleanup_enabled':not recovery}
 (out/'identity.json').write_text(json.dumps(identity,indent=2)+'\n')
 if not recovery:
