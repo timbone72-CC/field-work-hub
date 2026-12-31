@@ -768,7 +768,24 @@ begin
  denied:=false;
  begin perform public.preview_work_order_team_handoff(handoff_wo,team_b,'TEST');
  exception when insufficient_privilege then denied:=true;end;
- if not denied then raise exception 'Owner platform grant exposed work handoff';end if;
+ if not denied then raise exception 'Stale Owner session exposed work handoff';end if;
+ declare
+   owner_job uuid; owner_review jsonb; owner_result jsonb;
+ begin
+   update auth.sessions set created_at=now() where id=owner_id;
+   insert into public.work_orders(organization_id,responsible_team_id,wo_number,property_address,work_type,due_date)
+     values(org,team_a,'OWNER-HANDOFF-'||gen_random_uuid(),'TEST EMPTY','TEST',current_date)
+     returning id into owner_job;
+   owner_review:=public.preview_work_order_team_handoff(owner_job,team_b,'TEST');
+   if owner_review->>'eligible'<>'true' or private.can_read_work_order(owner_job) then
+     raise exception 'Owner handoff review granted work browsing or was not eligible';end if;
+   owner_result:=public.handoff_work_order_team(gen_random_uuid(),owner_job,team_b,
+     owner_review->>'review_fingerprint','Reviewed Owner handoff','TEST');
+   if owner_result->>'status'<>'HANDED_OFF' or
+     (select responsible_team_id from public.work_orders where id=owner_job)<>team_b then
+     raise exception 'Fresh Owner handoff did not commit';end if;
+   update auth.sessions set created_at=now()-interval '16 minutes' where id=owner_id;
+ end;
  perform set_config('request.jwt.claims',jsonb_build_object('sub',supervisors[3],
    'session_id',supervisors[3])::text,true);
  denied:=false;
