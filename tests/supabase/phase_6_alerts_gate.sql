@@ -6,7 +6,7 @@ declare org uuid:='00000000-0000-0000-0000-000000000001';
  worker uuid:='00000000-0000-0000-0000-000000000011';
  w uuid; current_run uuid; act uuid; settings jsonb; saved jsonb;
  feed jsonb; issue_id uuid; receipt jsonb; denied boolean;
- cfg jsonb; token text;
+ cfg jsonb; token text; endpoint_candidate text;
 begin
  cfg:=jsonb_build_object('schema',1,'revision',gen_random_uuid(),
    'total',jsonb_build_object('enabled',false,'minimum',0),'items','[]'::jsonb);
@@ -83,6 +83,20 @@ begin
    'PHONE','http://fcm.googleapis.com/fcm/send/xyz',repeat('A',65),repeat('B',22),null);
  exception when invalid_parameter_value then denied:=true;end;
  if not denied then raise exception 'Insecure endpoint enrollment allowed';end if;
+ -- Colon support must not loosen the existing HTTPS/host/path authority.
+ foreach endpoint_candidate in array array[
+   'https://unapproved.example/wp/synthetic:token',
+   'https://127.0.0.1/wp/synthetic:token',
+   'https://fcm.googleapis.com:444/wp/synthetic:token',
+   'https://fcm.googleapis.com@unapproved.example/wp/synthetic:token',
+   'https://fcm.googleapis.com/wp/synthetic:token#fragment'
+ ] loop
+   denied:=false;
+   begin perform public.admin_enroll_push(gen_random_uuid(),gen_random_uuid(),
+     'PHONE',endpoint_candidate,repeat('A',87),repeat('B',22),null);
+   exception when invalid_parameter_value then denied:=true;end;
+   if not denied then raise exception 'Invalid colon-bearing endpoint enrollment allowed';end if;
+ end loop;
  -- A normal office session has no direct subscription or raw endpoint
  -- table permission; verifying table emptiness occurs after RESET ROLE.
  execute 'reset role';
@@ -107,6 +121,11 @@ begin
  exception when insufficient_privilege then denied:=true;end;
  if not denied then raise exception 'Contractor marked office issue read';end if;
  execute 'reset role';
+ -- Check both existing ordinary paths and colon-bearing provider paths.
+ if not private.valid_admin_push_endpoint('https://fcm.googleapis.com/fcm/send/synthetic-only')
+    or not private.valid_admin_push_endpoint('https://fcm.googleapis.com/fcm/send/synthetic:token')
+    or not private.valid_admin_push_endpoint('https://fcm.googleapis.com/wp/synthetic:token')
+ then raise exception 'Supported FCM registration path rejected';end if;
  -- Existing alert ledger, disposable-only synthetic events: the newest
  -- resolved issues must not occupy the current feed's 25 eligible slots.
  for i in 1..26 loop
@@ -172,7 +191,7 @@ begin
  pref:=public.admin_set_notification_preferences(gen_random_uuid(),
    'ASSIGNMENT_NEEDS_ACCEPT',action,true,true,false,1440,null,null,null);
  enrollment:=public.admin_enroll_push(gen_random_uuid(),device,'PHONE',
-   'https://fcm.googleapis.com/fcm/send/synthetic-only',
+   'https://fcm.googleapis.com/wp/synthetic:token',
    repeat('A',87),repeat('B',22),null);
  if enrollment->>'enabled'<>'true' then raise exception 'Explicit Push enrollment failed';end if;
  execute 'reset role';
@@ -200,6 +219,8 @@ begin
  if claim->>'alert_id' is null or claim->>'vapid_public_key'<>repeat('C',87)
    or claim->>'endpoint' not like 'https://fcm.googleapis.com/%' then
    raise exception 'Trusted claim lost exact endpoint/VAPID or scope: %',claim;end if;
+ if claim->>'endpoint' is distinct from 'https://fcm.googleapis.com/wp/synthetic:token'
+ then raise exception 'Colon-bearing registration path was altered before claim';end if;
  finished:=public.service_finish_admin_push((claim->>'job_id')::uuid,
   (claim->>'worker_id')::uuid,(claim->>'generation')::bigint,202);
  if finished->>'state'<>'PUSH_ACCEPTED_BY_SERVICE'
