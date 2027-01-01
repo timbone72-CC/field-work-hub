@@ -1,15 +1,17 @@
 # Phase 5–6 dashboard workflow — implementation record
 
-**6F-T03 COMPLETE (2026-12-31 TEST):** [#167 activation](https://github.com/timbone72-CC/field-work-hub/pull/167#issuecomment-8243994589) and [acceptance](https://github.com/timbone72-CC/field-work-hub/pull/167#issuecomment-8259538755) PASS: scoped recruitment, roster/assignment retention, disable/restore, Owner unsafe-handoff denial and audited undispatched transfer. Prior evidence intact; fixtures retained. No production/APK change. Two non-blocking message-placement issues recorded. Next 6E-T01 evidence reconciliation; #144 stays draft.
+**6F-T03 COMPLETE (2026-12-31 TEST):** [#167 activation](https://github.com/timbone72-CC/field-work-hub/pull/167#issuecomment-8243994589) and [acceptance](https://github.com/timbone72-CC/field-work-hub/pull/167#issuecomment-8259538755) PASS: scoped recruitment, roster/assignment retention, disable/restore, Owner unsafe-handoff denial and audited undispatched transfer. Prior evidence intact; fixtures retained. No production/APK change. Two non-blocking message-placement issues recorded.
+
+**6E-T01 ACTIVE (Jan 1 TEST):** #144/#169/#170 merged; computer enrollment PASS, Android permission not granted before RPC. Permission-first/local feedback fix pending CI, merge and TEST publication. Phone enrollment and actual OS delivery/click pending; no repeat of accepted dashboard/server checks. See PR for exact head and rollback.
 
 Scope key: `dashboard-workflow-enhancement-plan`. Overall change classification: **Level 3**.
-**This is the single authoritative CURRENT Phase 5/6 implementation/handoff record.** Its entire previous text has been frozen without modification in the historical archives indexed below. Read current facts here before acting on older dated “next”, “pending” or “PASS” statements in archived entries. Reconcile this summary with current GitHub, required deployed TEST facts and approved phase plans rather than assuming that a recorded snapshot is live truth. Applicable governance/contracts remain authoritative.
+**Authoritative CURRENT Phase 5/6 handoff.** Prior text is preserved verbatim in the indexed archives. Reconcile current GitHub, deployed TEST and approved plans; historical status is not live truth. Governance/contracts remain authoritative.
 
 ## December 30 — 6F-T02 COMPLETE; 6F-T03 selected
 
 **TEST operational acceptance PASS:** [PR #165 deployment](https://github.com/timbone72-CC/field-work-hub/pull/165#issuecomment-8236480926), approved head `2a26df1a99c545d7df00c72bb58579d3cda1daac`, merged/deployed `ad1303d09167d5788184e51872da33c8f04195b5`, rollback `00ba3f1c311ba0e89ba661bb0dca71ac601aec95`. [Actual acceptance](https://github.com/timbone72-CC/field-work-hub/pull/165#issuecomment-8239206786) and [expiration follow-up](https://github.com/timbone72-CC/field-work-hub/pull/165#issuecomment-8242235942): first Contractor setup, privately received photo, reviewed disable, READY one-member grant, email receipt/explicit exchange/preview/JPEG, office denial, replay and expired link rejection. Stale session denied at ~66 minutes; current server 30-minute condition and exact-head CI 31-minute denial verified, not an exact live boundary measurement. Separate Admin sign-in passed; shared password-reset branch preserved, no live reset claim. Retain disabled disposable fixture and grant; leave TEST recovery enabled. No production, Android publication, cleanup or account changes in closeout. Credential rotation remains pre-commercial; recovery sign-in heading usability noted, no UI change.
 
-**Historical 6F-T03 selection:** superseded by the completed December 31 checkpoint above. Credit prior grant/disable and retention evidence once; AC3 is not yet accepted. #116 deferred, #121 planning only, #144 unmerged.
+Prior grant/disable and retention evidence credited once; AC3 not accepted. #116 deferred, #121 planning only.
 
 ## November 28 — 6F-T01 complete; 6F-T02 selected (historical)
 

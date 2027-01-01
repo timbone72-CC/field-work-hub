@@ -57,11 +57,14 @@ const PushDevice=(()=>{
     if(mobile !== (className==='PHONE'))throw Error('Choose the correct phone/computer device class.');
     const token=accessToken,user=currentUser?.id,org=currentUser?.app_metadata?.organization_id;
     if(!token||!user||org!==settings.organization_id)throw Error('Current office session changed.');
-    // The ONLY permission prompt in FWH: deliberate click from this device.
-    const existing=await record(key(user,org));
-    if(!sameSession(user,org,token))throw Error('Session switched while enrolling.');
+    // Request permission during the deliberate click, before any storage I/O
+    // can outlast browser user activation. No subscription is created here.
     const permission=await Notification.requestPermission();
-    if(permission!=='granted')throw Error('Browser/OS notification permission was not granted.');
+    if(!sameSession(user,org,token))throw Error('Session switched while enrolling.');
+    if(permission!=='granted')throw Error(permission==='denied'
+      ?'Notifications are blocked. Allow notifications for this site in your browser and device settings before retrying.'
+      :'Notification permission was not granted. If your browser shows a permission request, choose Allow.');
+    const existing=await record(key(user,org));
     if(!sameSession(user,org,token))throw Error('Session switched while enrolling.');
     const registration=await navigator.serviceWorker.register(
       new URL('push-sw.js',scope()),{scope:scope().pathname});
