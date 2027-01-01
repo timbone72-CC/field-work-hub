@@ -16,7 +16,7 @@ function rig(fail = false) {
   const elements = Object.fromEntries([
     'notification-settings', 'notification-list', 'notification-count',
     'notification-push-enable', 'notification-push-disable',
-    'notification-org-timezone', 'notification-timezone-save', 'notification-push-status'
+    'notification-org-timezone', 'notification-timezone-save', 'notification-push-status','notification-push-result'
   ].map(id => [id, {
     children: ['stale-action'], textContent: 'old server state', disabled: false, value: '',
     replaceChildren(...children) { this.children = children; }

@@ -15,7 +15,7 @@ function rig(){
   const calls=[],els={},renders=[];
   for(const id of ['notification-settings','notification-list','notification-count',
     'notification-push-enable','notification-push-disable','notification-org-timezone',
-    'notification-timezone-save','notification-push-status']){
+    'notification-timezone-save','notification-push-status','notification-push-result']){
     els[id]={children:['previous'],textContent:'previous',disabled:false,value:'',
       replaceChildren(...items){this.children=items;}};
   }
@@ -118,4 +118,68 @@ test('missing organization clears the refresh latch and a newly scoped session c
   assert.equal(x.ctx.settings.organization_id,'org-a');
   assert.equal(x.ctx.issues[0].id,'fresh-org-a');
   assert.deepEqual(x.renders,['settings','alerts']);
+});
+
+test('same-account alert refresh preserves the last enrollment result beside Enable',async()=>{
+  const x=rig(),first=x.ctx.testLoad();
+  x.releaseFirst();await first;
+  x.els['notification-push-result'].textContent='Push enrollment not confirmed: permission denied';
+  await x.ctx.testLoad(true);
+  assert.match(x.els['notification-push-result'].textContent,/permission denied/);
+  x.ctx.accessToken='token-b';
+  x.ctx.currentUser={id:'user-b',app_metadata:{organization_id:'org-b'}};
+  await x.ctx.testLoad(true);
+  assert.equal(x.els['notification-push-result'].textContent,'');
+});
+
+function enrollmentClickRig(enroll){
+  const start=source.indexOf("    el('notification-push-enable').addEventListener('click'");
+  const end=source.indexOf("    el('notification-push-disable').addEventListener",start);
+  assert.ok(start>=0&&end>start);
+  const result={textContent:''};
+  const elements={
+    'notification-push-result':result,
+    'notification-device-class':{value:'PHONE'},
+    'notification-push-enable':{addEventListener(_name,fn){this.click=fn;}}
+  };
+  let loads=0;
+  const ctx={
+    el:id=>elements[id],busy:false,settings:{push_ready:true},
+    adminSessionEpoch:1,currentUser:{id:'user-a',app_metadata:{organization_id:'org-a'}},
+    PushDevice:{supported:()=>true,enroll},load:async()=>{loads++;}
+  };
+  vm.runInNewContext(source.slice(start,end),ctx);
+  return {ctx,result,click:elements['notification-push-enable'].click,loads:()=>loads};
+}
+
+test('enable shows immediate feedback and a permission failure next to the device control',async()=>{
+  let reject;
+  const x=enrollmentClickRig(()=>new Promise((_resolve,fail)=>{reject=fail;}));
+  const click=x.click();
+  assert.match(x.result.textContent,/Requesting permission/);
+  reject(Error('permission denied'));await click;
+  assert.match(x.result.textContent,/Push enrollment not confirmed: permission denied/);
+  assert.equal(x.loads(),0);
+  assert.equal(x.ctx.busy,false);
+});
+
+test('successful enrollment displays confirmation without claiming OS delivery',async()=>{
+  const x=enrollmentClickRig(async()=>{});
+  await x.click();
+  assert.match(x.result.textContent,/Enrollment confirmed by the server/);
+  assert.match(x.result.textContent,/delivery still needs testing/);
+  assert.equal(x.loads(),1);
+});
+
+test('late enrollment response cannot paint over a new session or release its busy latch',async()=>{
+  let resolve;
+  const x=enrollmentClickRig(()=>new Promise(done=>{resolve=done;}));
+  const click=x.click();
+  x.ctx.adminSessionEpoch++;
+  x.ctx.currentUser={id:'user-b',app_metadata:{organization_id:'org-b'}};
+  x.result.textContent='New session';
+  resolve();await click;
+  assert.equal(x.result.textContent,'New session');
+  assert.equal(x.ctx.busy,true);
+  assert.equal(x.loads(),0);
 });

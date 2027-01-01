@@ -33,6 +33,7 @@ const NotificationCenter=(()=>{
     clearDisplayed();
     if(el('notification-unread-only'))el('notification-unread-only').checked=false;
     el('notification-status').textContent='';
+    el('notification-push-result').textContent='';
     el('notification-org-timezone').value='America/Chicago';
     el('notification-push-status').textContent=
       'Phone and computer push has not passed provider activation. No device is enrolled by opening this page.';
@@ -176,6 +177,7 @@ const NotificationCenter=(()=>{
     const sameActor=owner===currentUser.id
       && organization===(currentUser.app_metadata?.organization_id||'');
     if(fetching&&!force&&fetchingToken===accessToken&&sameActor)return;
+    if(!sameActor)el('notification-push-result').textContent='';
     const page=cursor||(!force&&sameActor&&el('notification-next')?.dataset.page
       ?JSON.parse(el('notification-next').dataset.page):null);
     const n=++seq,token=accessToken;
@@ -289,16 +291,24 @@ const NotificationCenter=(()=>{
     el('notification-push-enable').addEventListener('click',async()=>{
       if(busy||!settings?.push_ready||!PushDevice.supported())return;
       const klass=el('notification-device-class').value;
-      busy=true;status('Requesting permission for this exact browser/device…');
+      const epoch=adminSessionEpoch,actor=currentUser?.id;
+      const org=currentUser?.app_metadata?.organization_id;
+      const stillCurrent=()=>epoch===adminSessionEpoch
+        &&actor===currentUser?.id&&org===currentUser?.app_metadata?.organization_id;
+      const result=el('notification-push-result');
+      busy=true;result.textContent='Requesting permission for this device…';
       try{
         await PushDevice.enroll(klass,settings);
-        status('Device enrolled with the server. Push service acceptance and actual OS display still require real tests.');
+        if(!stillCurrent())return;
+        result.textContent='Enrollment confirmed by the server. Actual notification delivery still needs testing.';
         await load(true);
-      }catch(error){status('Push enrollment not confirmed: '+error.message);}
-      finally{busy=false;}
+      }catch(error){
+        if(stillCurrent())result.textContent='Push enrollment not confirmed: '+error.message;
+      }finally{if(stillCurrent())busy=false;}
     });
     el('notification-push-disable').addEventListener('click',async()=>{
       if(busy)return;busy=true;
+      el('notification-push-result').textContent='';
       try{await PushDevice.disable();status('Local push disabled. Server revocation attempted; reload to verify device state.');await load(true);}
       catch(error){status('Local push unsubscribed. Server revocation unconfirmed; device will need reconciliation. '+error.message);}
       finally{busy=false;}
