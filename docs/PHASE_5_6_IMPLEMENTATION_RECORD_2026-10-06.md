@@ -2,7 +2,7 @@
 
 **6F-T03 COMPLETE (2026-12-31 TEST):** [#167 activation](https://github.com/timbone72-CC/field-work-hub/pull/167#issuecomment-8243994589) and [acceptance](https://github.com/timbone72-CC/field-work-hub/pull/167#issuecomment-8259538755) PASS: scoped recruitment, roster/assignment retention, disable/restore, Owner unsafe-handoff denial and audited undispatched transfer. Prior evidence intact; fixtures retained. No production/APK change. Two non-blocking message-placement issues recorded.
 
-**6E-T01 ACTIVE (Jan 1 TEST):** #144/#169/#170/#171 merged; computer enrollment PASS, Android Chrome 159 reports default/prompt; no phone RPC. Approved Chrome 155+ delayed-grant correction reuses explicit enrollment; CI/merge/TEST publication pending. Phone enrollment and OS delivery/click still unproven. See PR for head/rollback; retain accepted evidence.
+**6E-T01 ACTIVE (Jan 1 TEST):** #144/#169–172 merged; #172 deployed ae7730ac. Computer enrollment PASS; OS delivery/click pending. Android Chrome 159 default/prompt then denied; global settings allowed, site permission absent. Operator approved Android push deferral Jan 1; retain implementation/evidence, no retries. Resume on explicit request/new evidence. Next: computer delivery/click.
 
 Scope key: `dashboard-workflow-enhancement-plan`. Overall change classification: **Level 3**.
 **Authoritative CURRENT Phase 5/6 handoff.** Prior text is preserved verbatim in the indexed archives. Reconcile current GitHub, deployed TEST and approved plans; historical status is not live truth. Governance/contracts remain authoritative.
