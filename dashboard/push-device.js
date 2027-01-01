@@ -49,7 +49,7 @@ const PushDevice=(()=>{
     if(!response.ok)throw Error(await readableError(response,'Device update unconfirmed.'));
     return response.json();
   }
-  async function enroll(className,settings){
+  async function enroll(className,settings,resume=false){
     if(!supported()||!settings?.push_ready||!settings.vapid_public_key
       ||!['PHONE','COMPUTER'].includes(className))
       throw Error('Verified supported browser and server push activation are required.');
@@ -59,11 +59,12 @@ const PushDevice=(()=>{
     if(!token||!user||org!==settings.organization_id)throw Error('Current office session changed.');
     // Request permission during the deliberate click, before any storage I/O
     // can outlast browser user activation. No subscription is created here.
-    const permission=await Notification.requestPermission();
+    const permission=resume?Notification.permission:await Notification.requestPermission();
+    if(resume&&permission!=='granted')throw Error('Notification permission changed before enrollment. Choose Enable again.');
     if(!sameSession(user,org,token))throw Error('Session switched while enrolling.');
-    if(permission!=='granted')throw Error(permission==='denied'
-      ?'Notifications are blocked. Allow notifications for this site in your browser and device settings before retrying.'
-      :'Notification permission was not granted. If your browser shows a permission request, choose Allow.');
+    if(permission==='default')return {permissionPending:true};
+    if(permission!=='granted')throw Error(
+      'Notifications are blocked. Allow notifications for this site in your browser and device settings before retrying.');
     const existing=await record(key(user,org));
     if(!sameSession(user,org,token))throw Error('Session switched while enrolling.');
     const registration=await navigator.serviceWorker.register(

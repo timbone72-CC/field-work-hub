@@ -4,6 +4,7 @@
 const NotificationCenter=(()=>{
   let seq=0,settings=null,issues=[],busy=false,owner='',organization='';
   let fetching=false,fetchingToken=null;
+  let enrolling=false,pendingPermission=null;
   const el=id=>document.getElementById(id);
   const LABELS={
     READY_FOR_REVIEW:'Ready for photo review',
@@ -28,6 +29,7 @@ const NotificationCenter=(()=>{
     if(el('notification-next')){el('notification-next').disabled=true;delete el('notification-next').dataset.cursor;delete el('notification-next').dataset.page;}
   }
   function reset(){
+    cancelPendingPermission();enrolling=false;
     seq++;settings=null;issues=[];busy=false;owner='';organization='';
     fetching=false;fetchingToken=null;
     clearDisplayed();
@@ -177,7 +179,7 @@ const NotificationCenter=(()=>{
     const sameActor=owner===currentUser.id
       && organization===(currentUser.app_metadata?.organization_id||'');
     if(fetching&&!force&&fetchingToken===accessToken&&sameActor)return;
-    if(!sameActor)el('notification-push-result').textContent='';
+    if(!sameActor){cancelPendingPermission();el('notification-push-result').textContent='';}
     const page=cursor||(!force&&sameActor&&el('notification-next')?.dataset.page
       ?JSON.parse(el('notification-next').dataset.page):null);
     const n=++seq,token=accessToken;
@@ -277,6 +279,11 @@ const NotificationCenter=(()=>{
       }
     }
   }
+  function cancelPendingPermission(){
+    const intent=pendingPermission;pendingPermission=null;
+    if(intent?.status&&intent.changed)
+      intent.status.removeEventListener('change',intent.changed);
+  }
   function init(){
     reset();
     el('notification-center').addEventListener('toggle',()=>{
@@ -289,25 +296,72 @@ const NotificationCenter=(()=>{
       if(cursor)load(true,JSON.parse(cursor));
     });
     el('notification-push-enable').addEventListener('click',async()=>{
-      if(busy||!settings?.push_ready||!PushDevice.supported())return;
+      if(busy||enrolling||!settings?.push_ready||!PushDevice.supported())return;
+      cancelPendingPermission();
       const klass=el('notification-device-class').value;
       const epoch=adminSessionEpoch,actor=currentUser?.id;
       const org=currentUser?.app_metadata?.organization_id;
+      const initialSettings=settings;
       const stillCurrent=()=>epoch===adminSessionEpoch
         &&actor===currentUser?.id&&org===currentUser?.app_metadata?.organization_id;
       const result=el('notification-push-result');
-      busy=true;result.textContent='Requesting permission for this device…';
-      try{
-        await PushDevice.enroll(klass,settings);
-        if(!stillCurrent())return;
-        result.textContent='Enrollment confirmed by the server. Actual notification delivery still needs testing.';
-        await load(true);
-      }catch(error){
-        if(stillCurrent())result.textContent='Push enrollment not confirmed: '+error.message;
-      }finally{if(stillCurrent())busy=false;}
+      async function run(resume=false){
+        enrolling=true;result.textContent='Requesting permission for this device…';
+        let waiting=false;
+        try{
+          const receipt=await PushDevice.enroll(klass,settings||initialSettings,resume);
+          if(!stillCurrent())return;
+          if(receipt?.permissionPending){
+            waiting=true;
+            result.textContent='Awaiting notification permission. Allow notifications in Chrome’s site controls.';
+          }else{
+            result.textContent='Enrollment confirmed by the server. Actual notification delivery still needs testing.';
+            await load(true);
+          }
+        }catch(error){
+          if(stillCurrent())result.textContent='Push enrollment not confirmed: '+error.message;
+        }finally{if(stillCurrent())enrolling=false;}
+        if(waiting&&stillCurrent())await watchPermission();
+      }
+      async function watchPermission(){
+        const intent={status:null,changed:null};
+        pendingPermission=intent;
+        try{
+          const status=await navigator.permissions.query({name:'notifications'});
+          if(pendingPermission!==intent)return;
+          if(!stillCurrent()){cancelPendingPermission();return;}
+          intent.status=status;
+          intent.changed=async()=>{
+            if(pendingPermission!==intent)return;
+            if(!stillCurrent()){cancelPendingPermission();return;}
+            if(status.state==='prompt')return;
+            cancelPendingPermission();
+            if(status.state==='denied'){
+              result.textContent='Notifications are blocked. Allow notifications for this site in Chrome before retrying.';
+              return;
+            }
+            if(status.state==='granted'){
+              if(el('notification-device-class').value!==klass){
+                result.textContent='Device selection changed. Choose Enable to enroll the intended device.';
+                return;
+              }
+              await run(true);
+            }
+          };
+          status.addEventListener('change',intent.changed);
+          // Permission may have changed between prompt expiry and listener setup.
+          await intent.changed();
+        }catch{
+          if(pendingPermission!==intent)return;
+          cancelPendingPermission();
+          if(stillCurrent())result.textContent='Allow notifications in Chrome’s site controls, then choose Enable again.';
+        }
+      }
+      await run();
     });
     el('notification-push-disable').addEventListener('click',async()=>{
-      if(busy)return;busy=true;
+      if(busy||enrolling)return;
+      cancelPendingPermission();busy=true;
       el('notification-push-result').textContent='';
       try{await PushDevice.disable();status('Local push disabled. Server revocation attempted; reload to verify device state.');await load(true);}
       catch(error){status('Local push unsubscribed. Server revocation unconfirmed; device will need reconciliation. '+error.message);}

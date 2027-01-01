@@ -24,6 +24,7 @@ function rig(fail = false) {
   const messages = [], calls = [];
   const types = Array.from({length: 9}, (_, i) => ({type: 'TYPE_' + i}));
   const context = {
+    pendingPermission:null,cancelPendingPermission(){this.pendingPermission=null;},
     seq: 0, settings: {old: true}, issues: [{id: 'old', current: true}],
     fetching: false, fetchingToken: null,
     owner: '', organization: '', accessToken: 'current-token',

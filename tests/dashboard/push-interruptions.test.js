@@ -217,8 +217,8 @@ test('Android permission is requested synchronously on Enable, before any storag
 test('denied or dismissed permission leaves registration and device identity untouched',async()=>{
   for(const permission of ['denied','default']){
     const x=rig({mobile:true,permission});
-    await assert.rejects(x.actions.enroll('PHONE',phoneSettings),
-      permission==='denied'?/Notifications are blocked/:/Notification permission was not granted/);
+    if(permission==='denied')await assert.rejects(x.actions.enroll('PHONE',phoneSettings),/Notifications are blocked/);
+    else assert.equal((await x.actions.enroll('PHONE',phoneSettings)).permissionPending,true);
     assert.deepEqual(x.operations,['permission']);
     assert.equal(x.stored.size,0);
   }
@@ -230,4 +230,22 @@ test('actor switch during identity read after permission cannot register a servi
   }});
   await assert.rejects(x.actions.enroll('PHONE',phoneSettings),/Session switched/);
   assert.deepEqual(x.operations,['permission','read']);
+});
+
+test('late grant uses the original enrollment path without a second permission request',async()=>{
+  const x=rig({mobile:true,permission:'default'});
+  assert.equal((await x.actions.enroll('PHONE',phoneSettings)).permissionPending,true);
+  assert.deepEqual(x.operations,['permission']);
+  x.ctx.Notification.permission='granted';
+  await x.actions.enroll('PHONE',phoneSettings,true);
+  assert.equal(x.operations.filter(op=>op==='permission').length,1);
+  assert.equal(x.operations.filter(op=>op==='rpc:admin_enroll_push').length,1);
+  assert.equal(x.stored.get('user-a:org-a').pending_revoke,false);
+});
+
+test('late grant lost before continuation cannot request permission or enroll',async()=>{
+  const x=rig({mobile:true});
+  x.ctx.Notification.permission='default';
+  await assert.rejects(x.actions.enroll('PHONE',phoneSettings,true),/permission changed/);
+  assert.deepEqual(x.operations,[]);
 });
