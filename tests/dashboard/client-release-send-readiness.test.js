@@ -1,5 +1,5 @@
-// Focused PR #40 regression: the browser only offers Send when the server
-// explicitly authorizes it; paused delivery gets a truthful visible message.
+// Focused PR #40 regression: queuing delivery always requires explicit server
+// authorization; the combined action may prepare a draft before authorization.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,9 +11,12 @@ const source = fs.readFileSync(
 
 test('Admin Send remains gated by server authorization', () => {
   assert.match(source,
-    /el\('release-send'\)\.disabled=[^;]*pkg\.can_send!==true/);
+    /el\('release-send'\)\.disabled=!canSend\(\)/);
   assert.match(source,
-    /if\(pkg\?\.can_send!==true\|\|dirty\(\)\|\|!confirm/);
+    /pkg\.can_send===true&&!dirty\(\)/);
+  assert.match(source, /if\(exactApproved\.can_send!==true\)\s*throw Error/);
+  assert.ok(source.indexOf('if(exactApproved.can_send!==true)') <
+    source.indexOf("const queued=await rpc('admin_queue_package'"));
 });
 
 test('Approved package displays the server delivery-paused explanation', () => {

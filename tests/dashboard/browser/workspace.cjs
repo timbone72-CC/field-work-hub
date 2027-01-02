@@ -39,7 +39,7 @@ let bulkSaves = [], bulkConflict = false;
 let largeReview=false,maxPhotoPage=0;
 const reviewPhoto = uuid(9901), reviewVersion = uuid(9902), reviewRun = uuid(9903);
 const reviewPackageId=uuid(9991), approvedHash='a'.repeat(64);
-let selectedCompany=null, reviewRequired=true, reviewPolicyRevision=uuid(9980), simulatedPackage=null;
+let selectedCompany=null, reviewRequired=true, reviewPolicyRevision=uuid(9980), simulatedPackage=null, deliveryWorkerReady=false;
 let destinationAttempts=[],destinationFailOnce=true;
 let layoutWrites=[],layoutFailOnce=true,layoutListDelayed=false,resolveLayoutList=null,layoutListRequested=false;
 
@@ -705,7 +705,7 @@ const wait = async (page, condition) => page.waitForFunction(condition);
           assert.deepEqual(p.p_photo_ids,[uuid(20000),uuid(20025)]);
           persistedPackagePhotoIds=p.p_photo_ids;
         }else assert.deepEqual(p.p_photo_ids,[reviewPhoto]);
-        assert.equal(p.p_expected_revision,null);
+        assert.equal(p.p_expected_revision,simulatedPackage?.revision||null);
         simulatedPackage={id:reviewPackageId,status:'DRAFT',revision:uuid(9992),
           notes:p.p_notes,photos:[{photo_id:reviewPhoto}],manifest_sha256:approvedHash,
           ready_to_approve:true,can_send:false};
@@ -718,14 +718,22 @@ const wait = async (page, condition) => page.waitForFunction(condition);
           manifest_sha256:approvedHash,manifest:{client_company_id:selectedCompany,
             client_wo_number:'DEMO-0051',client_notes:simulatedPackage.notes,
             destination_root:'DISPOSABLE VERIFIED TEST',destination_provider:'GOOGLE_DRIVE',
-            review_required:reviewRequired,requirements:{},selected_photos:[{photo_id:reviewPhoto}]}});
+            review_required:reviewRequired,requirements:{},selected_photos:[{photo_id:reviewPhoto,transfer_version:reviewVersion,review_decision:'APPROVED'}]}});
       }
       if (url.pathname.endsWith('/admin_approve_package')) {
         const p=req.postDataJSON();assert.equal(p.p_package,reviewPackageId);
         assert.equal(p.p_manifest_sha256,approvedHash);
         simulatedPackage={...simulatedPackage,status:'APPROVED',revision:uuid(9993),
-          ready_to_approve:false,can_send:false};
-        return reply({package_id:reviewPackageId,status:'APPROVED',revision:simulatedPackage.revision});
+          ready_to_approve:false,can_send:deliveryWorkerReady};
+        return reply({package_id:reviewPackageId,status:'APPROVED',revision:simulatedPackage.revision,manifest_sha256:approvedHash});
+      }
+      if (url.pathname.endsWith('/admin_queue_package')) {
+        const p=req.postDataJSON();
+        assert.equal(deliveryWorkerReady,true);assert.equal(simulatedPackage.status,'APPROVED');
+        assert.equal(p.p_package,reviewPackageId);assert.equal(p.p_expected_revision,simulatedPackage.revision);
+        assert.equal(p.p_manifest_sha256,approvedHash);
+        simulatedPackage={...simulatedPackage,status:'QUEUED',revision:uuid(9994),can_send:false};
+        return reply({package_id:reviewPackageId,status:'QUEUED',revision:simulatedPackage.revision,manifest_sha256:approvedHash});
       }
       if (url.pathname.endsWith('/admin_review_photo_page')) {
         const p=req.postDataJSON();
@@ -1486,7 +1494,7 @@ const wait = async (page, condition) => page.waitForFunction(condition);
     assert.equal(requests.some(x=>x.includes('admin_queue_package')),false,
       'Destination proposal must not implicitly queue client delivery.');
     assert.equal(await page.locator('#release-send').isDisabled(), true, 'No verified destination or approved package: no Send');
-    assert.equal(await page.locator('#release-approve').isDisabled(), true, 'No draft: no Approve');
+    assert.equal(await page.locator('#release-approve').isDisabled(), true, 'No verified destination: no Approve');
     assert.equal(requests.some(x => x.includes('admin_queue_package')), false, 'Preview/navigation cannot Send');
     await page.locator('#release-company').selectOption(uuid(9981));
     await page.locator('#release-assign-company').click();
@@ -1496,22 +1504,46 @@ const wait = async (page, condition) => page.waitForFunction(condition);
     await page.locator('#release-notes').fill('Verified mock client notes');
     await page.locator('#release-save').click();
     await wait(page, () => document.querySelector('#release-status').textContent.includes('Package DRAFT'));
-    assert.equal(await page.locator('#release-approve').isDisabled(), true,
-      'Approval cannot precede viewing the exact preview');
+    assert.equal(await page.locator('#release-send').isEnabled(),true,
+      'A saved draft requires no manual preview or repeated approval to request Send');
     await page.locator('[data-job-tab="history"]').click();
     await wait(page,()=>document.querySelector('#job-history-status').textContent.includes('read-only'));
     assert.match(await page.locator('#job-history-packages').innerText(),/DELIVERED/);
     assert.match(await page.locator('#job-history-packages').innerText(),/SYNTHETIC-VERIFIED-HISTORICAL/);
     await page.locator('[data-job-tab="delivery"]').click();
-    await page.locator('#release-preview').click();
-    await wait(page, () => !document.querySelector('#release-exact-preview').hidden);
-    assert.match(await page.locator('#release-exact-preview').innerText(), /DISPOSABLE VERIFIED TEST/);
+    await wait(page,()=>!document.querySelector('#release-approve').disabled);
+    assert.equal(await page.locator('#release-preview').count(),0,'No forced technical preview action');
+    assert.equal(await page.locator('#release-approve').innerText(),'Approve for later');
     await page.locator('#release-approve').click();
     await wait(page, () => document.querySelector('#release-status').textContent.includes('Package APPROVED'));
+    await wait(page, () => !document.querySelector('#release-exact-preview').hidden);
+    assert.match(await page.locator('#release-exact-preview').innerText(), /Client: DISPOSABLE COMPANY/);
+    assert.match(await page.locator('#release-exact-preview').innerText(), /Photos included: 1/);
+    assert.equal((await page.locator('#release-exact-preview').innerText()).includes('manifest_sha256'),false);
     assert.equal(await page.locator('#release-send').isDisabled(), true,
       'Unverified trusted provider worker still prevents Send after approval');
     assert.equal(requests.some(x => x.includes('admin_queue_package')), false,
-      'No client delivery can happen without explicit enabled Send');
+      'Approval for later cannot queue client delivery');
+    // A fresh synthetic package exercises one-click Send without a saved draft.
+    simulatedPackage=null;deliveryWorkerReady=true;
+    await page.locator('[data-job-tab="delivery"]').click();
+    await wait(page,()=>document.querySelector('#release-status').textContent.includes('No package saved'));
+    await page.locator('#release-photo-list input[type=checkbox]').check();
+    await page.locator('#release-notes').fill('Verified mock client notes');
+    const beforeSend=requests.length;
+    await page.locator('#release-send').click();
+    await wait(page,()=>document.querySelector('#release-status').textContent.includes('Package QUEUED'));
+    for(const rpc of ['admin_save_package_draft','admin_preview_package','admin_approve_package','admin_queue_package'])
+      assert.equal(requests.slice(beforeSend).filter(x=>x.includes(rpc)).length,1,rpc);
+    assert.equal(await page.locator('#release-send').isDisabled(),true,'Queued package cannot be sent again');
+    const retainedNotes=await page.locator('#release-notes').inputValue();
+    simulatedPackage={...simulatedPackage,status:'DELIVERED',revision:uuid(9995)};
+    await page.evaluate(()=>ClientRelease.refreshStatus());
+    await wait(page,()=>document.querySelector('#release-status').textContent.includes('Package DELIVERED'));
+    assert.equal(await page.locator('dialog').evaluate(el=>el.open),true);
+    assert.equal(await page.locator('#job-delivery').isVisible(),true);
+    assert.equal(await page.locator('#release-notes').inputValue(),retainedNotes);
+    assert.equal(requests.filter(x=>x.includes('admin_queue_package')).length,1);
     await page.locator('[data-job-tab="requirements"]').click();
     assert.equal(await page.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'Mobile workspace must not require sideways scrolling');
     await page.screenshot({ path: path.join(output, 'workspace-mobile.png'), fullPage: true });
@@ -1730,7 +1762,7 @@ const wait = async (page, condition) => page.waitForFunction(condition);
     assert.equal(rows[50].current_run_id,correctiveNewRun);
     assert.equal(correctionRequest.p_revision,correctionDraftRev);
     assert.equal(rows[50].wo_number,'DEMO-0051');
-    assert.equal(requests.some(x=>x.includes('admin_queue_package')),false);
+    assert.equal(requests.filter(x=>x.includes('admin_queue_package')).length,1);
     // Protected management happens separately from correction creation.
     await page.locator('[data-job-tab="photos"]').click();
     await wait(page,()=>!document.getElementById('followup-management').hidden);
@@ -1762,7 +1794,7 @@ const wait = async (page, condition) => page.waitForFunction(condition);
     assert.equal(rows[50].current_run_id,replacementRun);
     assert.equal(replaceCount,1);
     assert.equal(rows[50].wo_number,'DEMO-0051','Replacement retains original client number');
-    assert.equal(requests.some(x=>x.includes('admin_queue_package')),false);
+    assert.equal(requests.filter(x=>x.includes('admin_queue_package')).length,1);
     // 500 private photos must stay server-paged. Never materialize all 500 in
     // the browser, even with latest-run, item, stage and decision filters.
     largeReview=true;
@@ -1793,7 +1825,7 @@ const wait = async (page, condition) => page.waitForFunction(condition);
     ]);
     assert.equal(persistedPackagePhotoIds.length,2);
     assert.equal(packagePageCalls>=2,true);
-    assert.equal(requests.some(x=>x.includes('admin_queue_package')),false);
+    assert.equal(requests.filter(x=>x.includes('admin_queue_package')).length,1);
     largePackage=false;
     await page.locator('#cancel-edit').click();
     // A headless click can resolve before the dialog's close transition.

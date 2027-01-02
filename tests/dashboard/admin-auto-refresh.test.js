@@ -503,3 +503,11 @@ test('first-Contractor onboarding accepts an empty Admin roster but rejects malf
   }
 });
 
+test('the existing visible online refresh tick also requests current package status, without another timer',async()=>{
+ const f=fixture();let packageReads=0;
+ f.context.ClientRelease={refreshStatus:async()=>{packageReads++;}};
+ await f.run('refreshAdminViewAutomatically()');assert.equal(packageReads,1);
+ assert.equal(f.timers.size,1);
+ f.context.document.hidden=true;
+ await f.run('refreshAdminViewAutomatically()');assert.equal(packageReads,1);
+});
