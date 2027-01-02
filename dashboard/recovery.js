@@ -32,7 +32,21 @@ const RecoveryGallery = (() => {
   const exportZip = document.createElement('button');
   exportZip.type = 'button'; exportZip.className = 'secondary';
   exportZip.textContent = 'Export selected ZIP (0/8)'; exportZip.disabled = true;
-  controls.append(more, download, addToExport, exportZip, signOut);
+  const emailRecovery = document.createElement('button');
+  emailRecovery.type = 'button'; emailRecovery.className = 'secondary';
+  emailRecovery.textContent = 'Email me a recovery link';
+  emailRecovery.addEventListener('click', async () => {
+    const g = generation;
+    if (!matches(g) || emailRecovery.disabled) return;
+    emailRecovery.disabled = true;
+    try {
+      await requestPhotoRecoveryEmail();
+      if (matches(g)) message('If email delivery is available, check your verified account inbox for a recovery link. If no link arrives, try again later.');
+    } catch {
+      if (matches(g)) message('Sign in again to request a recovery link.', true);
+    } finally { if (matches(g)) emailRecovery.disabled = false; }
+  });
+  controls.append(more, download, addToExport, exportZip, signOut, emailRecovery);
   card.append(heading, explanation, status, rows, preview, controls);
   document.querySelector('main.shell').append(card);
 
@@ -63,7 +77,7 @@ const RecoveryGallery = (() => {
     generation++; identity = null; sessionToken = null; next = null; selected = null; busy = false;
     exportPhotos = []; updateExportControls();
     rows.replaceChildren(); preview.removeAttribute('src'); preview.hidden = true;
-    download.disabled = true; more.hidden = true; more.disabled = false;
+    download.disabled = true; more.hidden = true; more.disabled = false; emailRecovery.disabled = false;
     card.classList.add('hidden'); message('');
   }
   async function readPage(after, g) {
@@ -280,6 +294,9 @@ const RecoveryGallery = (() => {
     const g = generation;
     const result = await readPage(null, g); // Server authority before showing recovery mode.
     if (!matches(g)) throw Error('Your recovery session changed.');
+    explanation.textContent = typeof recoveryOnlySession !== 'undefined' && recoveryOnlySession
+      ? 'This view is for photo recovery only. Previously authorized, privately received photos may be available here. These are prepared JPEG copies, not full-resolution phone originals or client deliveries.'
+      : 'Work access is turned off. Previously authorized, privately received photos may still be available here. These are prepared JPEG copies, not protected full-resolution phone originals or client deliveries.';
     loginCard.classList.add('hidden'); resultsCard.classList.add('hidden');
     document.getElementById('staffing-card')?.classList.add('hidden');
     card.classList.remove('hidden');
@@ -298,3 +315,4 @@ const RecoveryGallery = (() => {
   }
   return {show, reset};
 })();
+

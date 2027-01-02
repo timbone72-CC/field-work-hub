@@ -9,6 +9,16 @@ let contractorInvitationsRendered = false;
 const renderSignedInBeforeContractors = renderSignedIn;
 renderSignedIn = function renderSignedInWithContractors(rows, users, organizationId) {
   const result = renderSignedInBeforeContractors(rows, users, organizationId);
+  if (currentUser?.app_metadata?.role !== 'ADMIN') {
+    if (currentUser?.app_metadata?.role === 'SUPERVISOR' && document.getElementById('contractor-management-section')?.closest('#staffing-card')) return result;
+    document.getElementById('contractor-management-section')?.remove();
+    contractorManagementReady = false;
+    contractorSeatAvailable = false;
+    contractorSeatSummary = null;
+    pendingContractorInvitations = [];
+    contractorInvitationsRendered = false;
+    return result;
+  }
   ensureContractorManagementUi();
   refreshContractorManagement().catch((error) => {
     setContractorInviteStatus(
@@ -19,11 +29,20 @@ renderSignedIn = function renderSignedInWithContractors(rows, users, organizatio
   return result;
 };
 
-function ensureContractorManagementUi() {
+signOutButton.addEventListener('click', () => {
+  clearContractorSetupLink();
+  document.getElementById('contractor-management-section')?.remove();
+  contractorManagementReady = false;
+  contractorSeatAvailable = false;
+  contractorSeatSummary = null;
+  pendingContractorInvitations = [];
+  contractorInvitationsRendered = false;
+});
+function ensureContractorManagementUi(supervisorRoot = null, teams = []) {
   if (contractorManagementReady) return;
 
   const createSection = document.querySelector('#results-card .admin-action');
-  if (!createSection) return;
+  if (!createSection && !supervisorRoot) return;
 
   const section = document.createElement('details');
   section.className = 'admin-action';
@@ -32,8 +51,9 @@ function ensureContractorManagementUi() {
   section.innerHTML = `
     <summary id="contractor-management-heading">Manage Contractors</summary>
     <p class="muted">Create a Contractor setup link without choosing or seeing their password. Seats and account roles are enforced by the server.</p>
-    <p id="contractor-seat-summary" class="muted">Loading Contractor seats…</p>
+    <p id="contractor-seat-summary" class="muted">${supervisorRoot ? 'Refresh Contractors to load current seats and pending invitations.' : 'Loading Contractor seats…'}</p>
     <form id="contractor-invite-form" class="admin-form" autocomplete="off">
+      ${supervisorRoot ? '<label>Recruitment team<select id="contractor-invite-team" required></select></label>' : ''}
       <label>Contractor name
         <input id="contractor-invite-name" type="text" required maxlength="200" placeholder="Test Contractor">
       </label>
@@ -41,7 +61,7 @@ function ensureContractorManagementUi() {
         <input id="contractor-invite-email" type="email" required maxlength="320" autocomplete="off" placeholder="contractor@example.com">
       </label>
       <div class="row gap edit-actions">
-        <button id="contractor-invite-button" type="submit">Create Setup Link</button>
+        <button id="contractor-invite-button" type="submit" ${supervisorRoot ? 'disabled' : ''}>Create Setup Link</button>
         <button id="contractor-refresh-button" class="secondary" type="button">Refresh Contractors</button>
       </div>
       <p id="contractor-invite-status" class="status" role="status" aria-live="polite"></p>
@@ -55,13 +75,22 @@ function ensureContractorManagementUi() {
       <button id="contractor-copy-setup-link" class="secondary" type="button">Copy Setup Link</button>
     </div>
     <div id="pending-contractor-invitations" class="work-orders" aria-live="polite"></div>
+    <div id="contractor-account-access"></div>
   `;
 
-  createSection.parentNode.insertBefore(section, createSection);
+  if (supervisorRoot) {
+    supervisorRoot.append(section);
+    const select = section.querySelector('#contractor-invite-team');
+    select.add(new Option('Choose supervised team',''));
+    for (const team of teams) select.add(new Option(team.name,team.team_id));
+  } else {
+    createSection.parentNode.insertBefore(section, createSection);
+    mountManagedAccess(section.querySelector('#contractor-account-access'));
+  }
 
   document.getElementById('contractor-invite-form').addEventListener('submit', handleContractorInvite);
   document.getElementById('contractor-copy-setup-link').addEventListener('click', copyContractorSetupLink);
-  signOutButton.addEventListener('click', clearContractorSetupLink);
+  // Sign-out cleanup is registered once below, not on each account render.
   document.getElementById('contractor-refresh-button').addEventListener('click', async () => {
     const refreshButton = document.getElementById('contractor-refresh-button');
     refreshButton.disabled = true;
@@ -88,19 +117,23 @@ async function refreshContractorManagement(refreshAssignees = false) {
   }
 
   const metadata = currentUser.app_metadata || {};
-  if (metadata.role !== 'ADMIN' || !metadata.organization_id) {
+  if (!['ADMIN','SUPERVISOR'].includes(metadata.role) || !metadata.organization_id) {
     throw new Error('Admin permission required.');
   }
 
+  const epoch=adminSessionEpoch,actor=currentUser.id,org=metadata.organization_id;
+  const current=()=>accessToken&&adminSessionEpoch===epoch&&currentUser?.id===actor
+    &&currentUser?.app_metadata?.role===metadata.role&&currentUser.app_metadata.organization_id===org;
   const [summary, pendingInvitations] = await Promise.all([
     fetchContractorSeatSummary(),
     fetchPendingContractorInvitations()
   ]);
-
+  if (!current()) return;
   renderContractorManagement(summary, pendingInvitations);
 
-  if (refreshAssignees) {
+  if (refreshAssignees && metadata.role==='ADMIN') {
     const users = await fetchAssignableUsers();
+    if (!current()) return;
     assignableUsers = users;
     renderAssignableUsers(users);
   }
@@ -177,6 +210,7 @@ async function handleContractorInvite(event) {
     return;
   }
 
+  const check=ownerIdentity();
   inviteButton.disabled = true;
   clearContractorSetupLink();
   setContractorInviteStatus('Creating setup link…', false);
@@ -192,11 +226,13 @@ async function handleContractorInvite(event) {
       body: JSON.stringify({
         operation: 'invite',
         display_name: nameInput.value.trim(),
-        email: emailInput.value.trim()
+        email: emailInput.value.trim(),
+        ...(document.getElementById('contractor-invite-team') ? {team_id:document.getElementById('contractor-invite-team').value} : {})
       })
     });
 
     const payload = await response.json().catch(() => ({}));
+    if (!ownerStillCurrent(check)) return;
     if (!response.ok) {
       throw new Error(payload.error || 'Unable to create Contractor setup link.');
     }
@@ -204,6 +240,7 @@ async function handleContractorInvite(event) {
     nameInput.value = '';
     emailInput.value = '';
     await refreshContractorManagement(false);
+    if (!ownerStillCurrent(check)) return;
 
     if (payload.setup_url) {
       showContractorSetupLink(payload.setup_url);

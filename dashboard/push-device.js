@@ -49,7 +49,7 @@ const PushDevice=(()=>{
     if(!response.ok)throw Error(await readableError(response,'Device update unconfirmed.'));
     return response.json();
   }
-  async function enroll(className,settings){
+  async function enroll(className,settings,resume=false){
     if(!supported()||!settings?.push_ready||!settings.vapid_public_key
       ||!['PHONE','COMPUTER'].includes(className))
       throw Error('Verified supported browser and server push activation are required.');
@@ -57,11 +57,15 @@ const PushDevice=(()=>{
     if(mobile !== (className==='PHONE'))throw Error('Choose the correct phone/computer device class.');
     const token=accessToken,user=currentUser?.id,org=currentUser?.app_metadata?.organization_id;
     if(!token||!user||org!==settings.organization_id)throw Error('Current office session changed.');
-    // The ONLY permission prompt in FWH: deliberate click from this device.
-    const existing=await record(key(user,org));
+    // Request permission during the deliberate click, before any storage I/O
+    // can outlast browser user activation. No subscription is created here.
+    const permission=resume?Notification.permission:await Notification.requestPermission();
+    if(resume&&permission!=='granted')throw Error('Notification permission changed before enrollment. Choose Enable again.');
     if(!sameSession(user,org,token))throw Error('Session switched while enrolling.');
-    const permission=await Notification.requestPermission();
-    if(permission!=='granted')throw Error('Browser/OS notification permission was not granted.');
+    if(permission==='default')return {permissionPending:true};
+    if(permission!=='granted')throw Error(
+      'Notifications are blocked. Allow notifications for this site in your browser and device settings before retrying.');
+    const existing=await record(key(user,org));
     if(!sameSession(user,org,token))throw Error('Session switched while enrolling.');
     const registration=await navigator.serviceWorker.register(
       new URL('push-sw.js',scope()),{scope:scope().pathname});

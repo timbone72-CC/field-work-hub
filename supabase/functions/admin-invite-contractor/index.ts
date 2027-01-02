@@ -131,10 +131,30 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(result.status, result.body);
   }
 
-  // The original Contractor invite/cancel owner remains ADMIN-only; extending
-  // staff recruitment cannot silently widen existing Contractor authority.
-  if (callerRole !== 'ADMIN') {
-    return jsonResponse(403, { error: 'Admin permission required.' });
+  if (operation === 'invite_supervisor') {
+    // Product Owner authority, recent authentication, allowance, tier and
+    // team scope are rechecked by the existing server-side staff owner. The
+    // dashboard cannot widen this path by asserting owner metadata.
+    if (Deno.env.get('TEAM_ADMIN_INVITE_ENABLED') !== 'true') {
+      return jsonResponse(503, { error: 'Staff setup links are not enabled.' });
+    }
+    const result = await handleScopedAdminInvite({
+      body,
+      callerClient,
+      adminClient,
+      organizationId: String(callerOrganizationId),
+      environment: Deno.env.get('TEAM_ADMIN_INVITE_ENVIRONMENT') ?? '',
+      redirectUrl: Deno.env.get('TEAM_ADMIN_INVITE_REDIRECT_URL') ?? '',
+      targetRole: 'SUPERVISOR',
+    });
+    return jsonResponse(result.status, result.body);
+  }
+
+  // The caller-bound reservation and cancellation RPCs enforce the exact
+  // recruitment team and current capability before any service Auth action.
+  if (operation === 'invite' && callerRole === 'SUPERVISOR'
+      && (typeof body.team_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.team_id))) {
+    return jsonResponse(400, { error: 'An explicit recruitment team is required.' });
   }
 
   if (operation === 'cancel') {
@@ -171,12 +191,10 @@ async function handleInvite(
     return jsonResponse(400, { error: 'Contractor name and email are required.' });
   }
 
+  const team = typeof body.team_id === 'string' ? body.team_id : null;
   const { data: reservationRows, error: reservationError } = await callerClient.rpc(
-    'admin_reserve_contractor_invitation',
-    {
-      p_email: email,
-      p_display_name: displayName,
-    },
+    team ? 'admin_reserve_contractor_invitation_for_team' : 'admin_reserve_contractor_invitation',
+    { p_email: email, p_display_name: displayName, ...(team ? {p_team: team} : {}) },
   );
 
   if (reservationError) {

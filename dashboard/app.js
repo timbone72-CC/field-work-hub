@@ -231,7 +231,13 @@ loginForm.addEventListener('submit', async (event) => {
     passwordInput.value = '';
     accessToken = session.access_token;
 
-    currentUser = await fetchCurrentUser();
+    const verifiedUser = await fetchCurrentUser();
+    if (loginEpoch !== adminSessionEpoch) return;
+    currentUser = verifiedUser;
+    if (event.submitter?.id === 'recover-photos') {
+      await openRecoveryOnlySession(session, loginEpoch);
+      return;
+    }
     const metadata = currentUser.app_metadata || {};
 
     if (!metadata.organization_id || !['ADMIN', 'SUPERVISOR'].includes(metadata.role)) {
@@ -385,6 +391,7 @@ editForm.addEventListener('submit', async (event) => {
 
   try {
     const updatedRows = await updateWorkOrder({
+      action: globalThis.crypto?.randomUUID?.() || null,
       workOrderId: editWorkOrderIdInput.value,
       woNumber: editWoNumberInput.value.trim(),
       propertyAddress: editPropertyAddressInput.value.trim(),
@@ -566,7 +573,9 @@ async function fetchWorkOrder(id) {
 
 async function fetchAssignableUsers() {
   requireAccessToken();
-  const response = await adminFetch(`${SUPABASE_URL}/rest/v1/rpc/admin_list_assignable_users`, {
+  const rpc = currentUser?.app_metadata?.role === 'SUPERVISOR'
+    ? 'office_supervisor_assignable_users' : 'admin_list_assignable_users';
+  const response = await adminFetch(`${SUPABASE_URL}/rest/v1/rpc/${rpc}`, {
     method: 'POST',
     headers: authHeaders(true),
     body: '{}'
@@ -603,12 +612,16 @@ async function createWorkOrder({ generateWoNumber, woNumber, propertyAddress, wo
   return response.json();
 }
 
-async function updateWorkOrder({ workOrderId, woNumber, propertyAddress, workType, instructions, dueDate, assignedUserId, requirements, expectedRevision, expectedWorkOrderUpdatedAt }) {
+async function updateWorkOrder({ action, workOrderId, woNumber, propertyAddress, workType, instructions, dueDate, assignedUserId, requirements, expectedRevision, expectedWorkOrderUpdatedAt }) {
   requireAccessToken();
-  const response = await adminFetch(`${SUPABASE_URL}/rest/v1/rpc/admin_update_work_order_v4`, {
+  const supervisor = typeof currentUser !== 'undefined'
+    && currentUser?.app_metadata?.role === 'SUPERVISOR';
+  const response = await adminFetch(`${SUPABASE_URL}/rest/v1/rpc/${supervisor
+    ? 'office_supervisor_update_work_order_v4' : 'admin_update_work_order_v4'}`, {
     method: 'POST',
     headers: authHeaders(true),
     body: JSON.stringify({
+      ...(supervisor ? {p_action: action} : {}),
       p_work_order_id: workOrderId,
       p_wo_number: woNumber,
       p_property_address: propertyAddress,
@@ -662,6 +675,9 @@ function renderSignedIn(rows, users, organizationId) {
   loginCard.classList.add('hidden');
   resultsCard.classList.remove('hidden');
   accountHeading.textContent = `Signed in as ${currentUser.email}`;
+  document.getElementById('supervisor-return-to-team').hidden = currentUser.app_metadata.role !== 'SUPERVISOR';
+  resultsCard.querySelector('.eyebrow').textContent = currentUser.app_metadata.role === 'SUPERVISOR'
+    ? 'Authenticated Supervisor' : 'Authenticated Admin';
   assignableUsers = users;
   workOrderRows = rows;
   renderRlsSummary(rows);
@@ -669,6 +685,7 @@ function renderSignedIn(rows, users, organizationId) {
   JobWorkspace.populateContractors(users);
   renderWorkOrders(rows, organizationId);
   if(document.getElementById('notification-center').open) NotificationCenter.load();
+  NotificationCenter.openLinkedAlert?.();
   Promise.all([createPhotos.reloadTemplates(), editPhotos.reloadTemplates()]).then(fillWorkTypes).catch(e => setCreateStatus(e.message, true));
 }
 
@@ -678,11 +695,12 @@ function renderRlsSummary(rows) {
 }
 
 function renderAssignableUsers(users) {
-  if (!Array.isArray(users) || users.length === 0) {
+  // A new organization can have no Contractors yet; allow its invitation controls to render.
+  if (!Array.isArray(users)) {
     throw new Error('No assignable Team users were returned.');
   }
   fillAssigneeSelect(assigneeSelect, users, 'Choose Team user');
-  assigneeSelect.disabled = false;
+  assigneeSelect.disabled = users.length === 0;
 }
 
 function fillAssigneeSelect(select, users, placeholder, selectedUserId = '') {
@@ -894,3 +912,4 @@ function setEditStatus(message, isError) {
 }
 
 JobWorkspace.init();
+

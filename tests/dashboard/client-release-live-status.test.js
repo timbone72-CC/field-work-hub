@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(require.resolve('../../dashboard/client-release.js'),'utf8');
-const message=source.slice(source.indexOf('  function packageStatusText(pkg)'),source.indexOf('  function canApprove()'));
+const message=source.slice(source.indexOf('  function packageStatusText(pkg)'),source.indexOf('  function samePhotoIds('));
 const handler=source.slice(source.indexOf('  async function refreshStatus(){'),source.indexOf('  async function loadNextPhotos(){'));
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 function rig(options={}){

@@ -6,10 +6,13 @@ let adminSessionEpoch = 0;
 let adminRefreshPromise = null;
 let adminWritesPending = 0;
 let adminWriteRevision = 0;
+let recoveryOnlySession = false;
+const PHOTO_RECOVERY_CALLBACK = 'https://timbone72-cc.github.io/field-work-hub/?recovery=email';
 
 const originalSignInWithPassword = signInWithPassword;
 signInWithPassword = async function persistedSignInWithPassword(email, password) {
   const epoch = ++adminSessionEpoch;
+  recoveryOnlySession = false;
   activeAdminSession = null;
   const session = await originalSignInWithPassword(email, password);
   if (epoch !== adminSessionEpoch) throw new Error('The Admin session changed.');
@@ -29,12 +32,112 @@ renderSignedIn = function persistedRenderSignedIn(rows, users, organizationId) {
 
 signOutButton.addEventListener('click', () => {
   adminSessionEpoch++;
+  recoveryOnlySession = false;
   pendingAdminSession = null;
   adminRefreshPromise = null;
   clearAdminSession();
 });
 
-restoreAdminSession();
+if (!beginRecoveryEmailCallback()) restoreAdminSession();
+
+// Existing Auth owner: one in-memory recovery session, no operational session
+// persistence or role activation. The gallery's RPC remains the authority.
+async function openRecoveryOnlySession(session, epoch) {
+  if (epoch !== adminSessionEpoch || !session?.access_token
+      || accessToken !== session.access_token || !currentUser?.id
+      || !currentUser.email_confirmed_at || !currentUser.email)
+    throw Error('A verified account is required for photo recovery.');
+  recoveryOnlySession = true;
+  pendingAdminSession = null;
+  clearAdminSession();
+  await RecoveryGallery.show();
+  if (epoch === adminSessionEpoch) setLoginStatus('', false);
+}
+
+// The request uses the account address read from Auth, never a supplied
+// alternate address. Auth owns one-time tokens and account/origin rate limits.
+async function requestPhotoRecoveryEmail() {
+  const epoch = adminSessionEpoch, actor = currentUser?.id, token = accessToken;
+  if (!actor || !token) throw Error('Sign in again to request photo recovery.');
+  const user = await fetchCurrentUser();
+  if (epoch !== adminSessionEpoch || accessToken !== token || currentUser?.id !== actor
+      || user?.id !== actor || !user.email_confirmed_at || !user.email)
+    throw Error('Sign in again to request photo recovery.');
+  try {
+    // GoTrue's REST equivalent of signInWithOtp({shouldCreateUser:false}).
+    await fetch(SUPABASE_URL + '/auth/v1/otp?redirect_to=' + encodeURIComponent(PHOTO_RECOVERY_CALLBACK), {
+      method: 'POST',
+      headers: {apikey: SUPABASE_PUBLISHABLE_KEY, 'Content-Type':'application/json'},
+      body: JSON.stringify({email:user.email, create_user:false}),
+      signal: AbortSignal.timeout(30_000), cache:'no-store', redirect:'error'
+    });
+  } catch {
+    // Identical response for provider rejection or uncertain delivery. Never
+    // expose account/sender details, log tokens, or automatically retry email.
+  }
+  if (epoch !== adminSessionEpoch || accessToken !== token || currentUser?.id !== actor)
+    throw Error('Your recovery session changed.');
+}
+
+// The Magic Link template must point to the fixed callback with the token
+// hash in the fragment. A scanner fetching the page cannot exchange it.
+function beginRecoveryEmailCallback() {
+  if (typeof window === 'undefined' || !window.location?.href) return false;
+  const url = new URL(window.location.href);
+  if (url.searchParams.get('recovery') !== 'email') return false;
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  let hash = fragment.get('token_hash');
+  // Remove the credential before making requests or waiting for confirmation.
+  history.replaceState(null, '', url.pathname);
+  if (url.origin + url.pathname !== new URL(PHOTO_RECOVERY_CALLBACK).origin + new URL(PHOTO_RECOVERY_CALLBACK).pathname
+      || url.searchParams.size !== 1 || fragment.size !== 1 || !hash || !/^[A-Za-z0-9_-]{32,256}$/.test(hash)) {
+    setLoginStatus('Recovery link is invalid or expired. Sign in to request another link.', true);
+    return true;
+  }
+  const panel = document.getElementById('recovery-email-confirmation');
+  const confirm = document.getElementById('confirm-recovery-email');
+  const cancel = document.getElementById('cancel-recovery-email');
+  loginForm.hidden = true; loginForm.inert = true;
+  panel.hidden = false;
+  const close = () => { hash = null; panel.hidden = true; loginForm.hidden = false; loginForm.inert = false; };
+  cancel.addEventListener('click', () => { close(); setLoginStatus('Recovery canceled.', false); });
+  confirm.addEventListener('click', async () => {
+    if (!hash) return;
+    const token_hash = hash;
+    close(); // one deliberate exchange, never automatic retries or replay
+    const epoch = ++adminSessionEpoch;
+    clearAdminSession();
+    pendingAdminSession = null;
+    recoveryOnlySession = true;
+    accessToken = null;
+    currentUser = null;
+    setLoginStatus('Checking your recovery link…', false);
+    try {
+      const response = await fetch(SUPABASE_URL + '/auth/v1/verify', {
+        method:'POST', headers:{apikey:SUPABASE_PUBLISHABLE_KEY, 'Content-Type':'application/json'},
+        body:JSON.stringify({token_hash, type:'email'}),
+        signal:AbortSignal.timeout(30_000), cache:'no-store', redirect:'error'
+      });
+      if (!response.ok) throw Error('Recovery link unavailable.');
+      const session = await response.json();
+      if (epoch !== adminSessionEpoch) return;
+      if (!session.access_token || !session.user?.id) throw Error('Recovery link unavailable.');
+      accessToken = session.access_token;
+      const verifiedUser = await fetchCurrentUser();
+      if (epoch !== adminSessionEpoch) return;
+      currentUser = verifiedUser;
+      if (currentUser?.id !== session.user.id) throw Error('Recovery identity changed.');
+      await openRecoveryOnlySession(session, epoch);
+    } catch {
+      if (epoch !== adminSessionEpoch) return;
+      RecoveryGallery.reset();
+      accessToken = null; currentUser = null;
+      recoveryOnlySession = false;
+      setLoginStatus('Recovery link could not be used. Sign in to request a new link.', true);
+    }
+  });
+  return true;
+}
 
 async function restoreAdminSession() {
   const epoch = adminSessionEpoch;
@@ -136,7 +239,8 @@ function adminRequestStage(url) {
   if (path === `${SUPABASE_URL}/auth/v1/user`) return 'verifying your account';
   if (path === `${SUPABASE_URL}/rest/v1/rpc/admin_work_order_page`) return 'loading work orders';
   if (path === `${SUPABASE_URL}/rest/v1/work_orders`) return 'loading work orders';
-  if (path === `${SUPABASE_URL}/rest/v1/rpc/admin_list_assignable_users`) return 'loading contractors';
+  if (path === `${SUPABASE_URL}/rest/v1/rpc/admin_list_assignable_users`
+      || path === `${SUPABASE_URL}/rest/v1/rpc/office_supervisor_assignable_users`) return 'loading contractors';
   return 'contacting the dashboard service';
 }
 
@@ -284,6 +388,8 @@ function sessionNeedsRefresh(session) {
 
 async function ensureFreshAdminSession() {
   requireAccessToken();
+  // Recovery is a fresh, non-persisted Auth session; the server enforces 30 minutes.
+  if (recoveryOnlySession) return;
   const session = pendingAdminSession || readAdminSession();
   if (!session || !sessionNeedsRefresh(session)) return;
   if (adminRefreshPromise) return adminRefreshPromise;
@@ -320,6 +426,34 @@ async function ensureFreshAdminSession() {
   } finally {
     if (adminRefreshPromise === flight) adminRefreshPromise = null;
   }
+}
+
+// Confirm the same identity through the existing Auth endpoint without
+// resetting the workspace epoch or invoking a different-user sign-in.
+async function reauthenticateCurrentAdmin(password) {
+  const epoch = adminSessionEpoch;
+  const expected = currentUser;
+  const sameIdentity = user => Boolean(user && expected && user.id === expected.id &&
+    user.app_metadata?.organization_id === expected.app_metadata?.organization_id &&
+    user.app_metadata?.role === expected.app_metadata?.role);
+  const stillCurrent = () => epoch === adminSessionEpoch && accessToken && sameIdentity(currentUser);
+  if (!expected?.email || !stillCurrent()) throw Error('Your session is no longer current.');
+  if (adminRefreshPromise) await adminRefreshPromise;
+  if (!stillCurrent() || adminWritesPending || adminRefreshPromise)
+    throw Error('Finish the current operation before verifying your identity.');
+  const flight = (async () => {
+    const next = await originalSignInWithPassword(expected.email, password);
+    if (!stillCurrent() || !sameIdentity(next?.user) ||
+        !next.access_token || !next.refresh_token || adminWritesPending)
+      throw Error('Identity or session changed. No new session was adopted.');
+    accessToken = next.access_token;
+    currentUser = next.user;
+    pendingAdminSession = null;
+    storeAdminSession(next);
+  })();
+  adminRefreshPromise = flight;
+  try { await flight; }
+  finally { if (adminRefreshPromise === flight) adminRefreshPromise = null; }
 }
 
 function expireAdminSession(message = 'Your dashboard session expired. Sign in again.') {
@@ -378,3 +512,4 @@ async function adminFetch(url, options = {}) {
     }
   }
 }
+

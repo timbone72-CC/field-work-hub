@@ -4,11 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Field Work Hub Admin</title>
+  <meta name="fwh-dashboard-build" content="unpackaged">
   <link rel="icon" type="image/png" href="fwh-icon.png?v=fwh-branding-20261002-1">
-  <link rel="stylesheet" href="styles.css?v=modern-premium-stage9-recovery-20261017-package-summary-20261116">
+  <link rel="stylesheet" href="styles.css?v=modern-premium-stage9-recovery-20261017-package-summary-20270101">
 </head>
 <body>
   <main class="shell">
+    <section id="dashboard-release-panel" class="card" aria-label="Dashboard software version">
+      <p id="dashboard-release-status" class="muted" role="status" aria-live="polite">Dashboard build</p>
+      <button id="dashboard-release-reload" type="button" class="secondary" hidden>Reload now</button>
+      <p id="dashboard-release-help" class="muted" hidden>Save unfinished work and finish or copy any setup links before reloading.</p>
+    </section>
     <section class="card" id="login-card">
       <p class="eyebrow">Field Work Hub</p>
       <h1>Admin Login</h1>
@@ -21,7 +27,13 @@
           <input id="password" name="password" type="password" autocomplete="current-password" required>
         </label>
         <button id="sign-in" type="submit">Sign In</button>
+        <button id="recover-photos" type="submit" class="secondary">Recover my photos</button>
       </form>
+      <div id="recovery-email-confirmation" hidden>
+        <p>Continue to your previously authorized photos. This will not turn on work access.</p>
+        <button id="confirm-recovery-email" type="button">Continue to photo recovery</button>
+        <button id="cancel-recovery-email" type="button" class="secondary">Cancel</button>
+      </div>
       <p id="login-status" class="status" role="status" aria-live="polite"></p>
     </section>
 
@@ -31,7 +43,10 @@
           <p class="eyebrow">Authenticated Admin</p>
           <h2 id="account-heading">Signed in</h2>
         </div>
-        <button id="sign-out" class="secondary" type="button">Sign Out</button>
+        <div class="row gap">
+          <button id="supervisor-return-to-team" class="secondary" type="button" hidden>Supervisor controls</button>
+          <button id="sign-out" class="secondary" type="button">Sign Out</button>
+        </div>
       </div>
 
       <nav id="fwh-primary-nav" class="fwh-primary-nav" aria-label="Admin destinations">
@@ -75,6 +90,8 @@
         <p class="muted">Job problems remain visible regardless of alert switches. Dashboard alerts are enabled by default. Phone and computer notifications are optional and require separate enrollment.</p>
         <div class="workspace-navigation">
           <button id="notification-refresh" type="button" class="secondary">Refresh current alerts</button>
+          <label class="check"><input id="notification-unread-only" type="checkbox">Unread only</label>
+          <button id="notification-next" type="button" class="secondary" disabled>Next alert page</button>
           <span id="notification-count" role="status" class="muted">Alerts not loaded</span>
         </div>
         <p id="notification-status" role="status" aria-live="polite" class="status"></p>
@@ -97,6 +114,7 @@
           <button id="notification-push-enable" type="button" disabled>Enable push on this device</button>
           <button id="notification-push-disable" type="button" class="secondary">Disable this device</button>
         </div>
+        <p id="notification-push-result" role="status" aria-live="polite" class="status"></p>
         <div id="notification-settings" aria-label="Independent alert preferences"></div>
       </details>
 
@@ -125,6 +143,13 @@
             <input id="remember-wo-number-mode" type="checkbox">
             <span>Remember my WO-number choice on this browser</span>
           </label>
+
+          <label>Client company
+            <select id="create-company" required disabled><option value="">Choose client company</option></select>
+          </label>
+          <p id="create-company-status" class="muted" role="status">Choose a client company before Create &amp; Assign. Unfinished drafts may be saved without one.</p>
+          <button id="create-add-company" type="button" class="secondary">Add client company</button>
+          <button id="create-company-refresh" type="button" class="secondary">Reload client companies</button>
 
           <label>Property address
             <input id="property-address" name="property-address" type="text" required maxlength="500" placeholder="123 Test Property Rd">
@@ -368,7 +393,7 @@
 
           <section id="job-delivery" data-job-panel="delivery" hidden>
             <h3>Client package and delivery</h3>
-            <p class="muted">Preview once, then choose Approve for later or Approve &amp; send now. Saving a draft keeps unfinished selections; approval for later does not send.</p>
+            <p class="muted">Choose the photos and notes for this client. Send to client checks, approves and queues the exact package. Saving or approving for later does not send.</p>
             <details id="client-folder-settings">
               <summary>Client folder organization (Admin)</summary>
               <p class="muted">Choose an authorized, verified client destination. Applies only to newly approved packages; existing deliveries are unchanged.</p>
@@ -408,10 +433,8 @@
             <p id="release-target" class="muted"></p>
             <div class="workspace-navigation">
               <button id="release-save" type="button" class="secondary" disabled>Save package draft</button>
-              <button id="release-preview" type="button" class="secondary" disabled>Preview exact package</button>
-              <button id="release-approve" type="button" disabled>Approve for later</button>
-              <button id="release-approve-send" type="button" disabled>Approve &amp; send now</button>
-              <button id="release-send" type="button" disabled>Send approved package</button>
+              <button id="release-approve" type="button" class="secondary" disabled>Approve for later</button>
+              <button id="release-send" type="button" disabled>Send to client</button>
             </div>
             <p id="release-status" class="status" role="status" aria-live="polite"></p>
           </section>
@@ -485,26 +508,28 @@
   <script src="followup-management.js?v=phase6c-20261011" defer></script>
   <script src="manual-test-export.js?v=phase5d-manual-test-20261029" defer></script>
   <script src="private-review.js?v=phase5d-manual-test-20261029" defer></script>
-  <script src="client-release.js?v=send-now-20261116-phase5d-20261010" defer></script>
+  <script src="client-release.js?v=send-now-20270101" defer></script>
   <script src="release-history.js?v=phase6d-20261011" defer></script>
   <script src="push-device.js?v=phase6e-20261011" defer></script>
   <script src="notifications.js?v=phase6e-20261011" defer></script>
   <script src="folder-layout.js?v=phase5d-layout-20261010" defer></script>
   <script src="job-drafts.js?v=6a-create-drafts-20261115" defer></script>
-  <script src="create-drafts.js?v=6a-create-drafts-20261115" defer></script>
-  <script src="job-workspace.js?v=6a-create-drafts-phase6c-20261115" defer></script>
-  <script src="app.js?v=6b-prepared-work-phase56-20261115" defer></script>
-  <script src="recovery.js?v=phase5e-recovery-20261012" defer></script>
-  <script src="session.js?v=phase56-20261013-request-stage" defer></script>
-  <script src="contractors.js?v=job-workspace-20261007-1" defer></script>
-  <script src="auto-refresh.js?v=delivery-status-20261116-job-workspace-20261007-1" defer></script>
-  <script src="owner-management.js?v=phase6f-20261011-1" defer></script>
+  <script src="create-drafts.js?v=required-company-20261117" defer></script>
+  <script src="job-workspace.js?v=6a-create-drafts-phase6c-20261115-required-company-20261117" defer></script>
+  <script src="app.js?v=6f-recovery-email" defer></script>
+  <script src="recovery.js?v=6f-recovery-email" defer></script>
+  <script src="session.js?v=6f-recovery-email" defer></script>
+  <script src="contractors.js?v=phase6f-t03" defer></script>
+  <script src="auto-refresh.js?v=6f-recovery-email-delivery-status-20270101" defer></script>
+  <script src="owner-management.js?v=phase6f-t03" defer></script>
   <script src="test-other-org-first-admin.js?v=phase56-test-first-admin-20261018" defer></script>
   <script src="staffing-candidates.js?v=phase6f-assignee-20261012" defer></script>
   <script src="staffing-review.js?v=phase6f-review-20261012" defer></script>
-  <script src="staffing.js?v=phase6f-staffing-20261012" defer></script>
+  <script src="staffing.js?v=phase6f-t03" defer></script>
   <script src="phase5-private-photo-check.js?v=phase5-test-browser-20261018" defer></script>
   <script src="phase5-contractor-denial-test.js?v=phase5-contractor-test-20261018" defer></script>
   <script src="phase5-foreign-admin-denial-test.js?v=phase5-foreign-admin-test-20261019" defer></script>
+  <script src="dashboard-release.js?v=source" defer></script>
 </body>
 </html>
+

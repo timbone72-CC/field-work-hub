@@ -6,7 +6,7 @@ declare org uuid:='00000000-0000-0000-0000-000000000001';
  worker uuid:='00000000-0000-0000-0000-000000000011';
  w uuid; current_run uuid; act uuid; settings jsonb; saved jsonb;
  feed jsonb; issue_id uuid; receipt jsonb; denied boolean;
- cfg jsonb; token text;
+ cfg jsonb; token text; endpoint_candidate text;
 begin
  cfg:=jsonb_build_object('schema',1,'revision',gen_random_uuid(),
    'total',jsonb_build_object('enabled',false,'minimum',0),'items','[]'::jsonb);
@@ -22,7 +22,7 @@ begin
         or x.value->>'computer'<>'false')
  then raise exception '9 default per-user dashboard On and push Off options missing';end if;
  select (v->>'work_order_id')::uuid into w from
-    public.admin_create_work_order_v4(false,'ALERT-'||gen_random_uuid(),
+    fwh_test_fixtures.legacy_create_work_order_v4(false,'ALERT-'||gen_random_uuid(),
       'Synthetic Alert Work Address','CHECK','',current_date,worker,cfg) v;
  select current_run_id into current_run from public.work_orders where id=w;
  feed:=public.admin_alert_list(25,null,null);
@@ -31,6 +31,9 @@ begin
    where x.value->>'work_order_id'=w::text
     and x.value->>'type'='ASSIGNMENT_NEEDS_ACCEPT' limit 1;
  if issue_id is null then raise exception 'New, unacknowledged assignment lacks alert';end if;
+ if public.admin_alert_target(issue_id)->>'work_order_id' is distinct from w::text
+   or public.admin_alert_target(gen_random_uuid()) ? 'work_order_id'
+ then raise exception 'Opaque alert target did not enforce exact current scope';end if;
  if exists(select 1 from jsonb_array_elements(feed->'alerts') a
      where a.value->>'work_order_id'=w::text and a.value->>'type'='ACCEPT_REMINDER')
  then raise exception '24 hour reminder fired immediately without delay';end if;
@@ -80,6 +83,20 @@ begin
    'PHONE','http://fcm.googleapis.com/fcm/send/xyz',repeat('A',65),repeat('B',22),null);
  exception when invalid_parameter_value then denied:=true;end;
  if not denied then raise exception 'Insecure endpoint enrollment allowed';end if;
+ -- Colon support must not loosen the existing HTTPS/host/path authority.
+ foreach endpoint_candidate in array array[
+   'https://unapproved.example/wp/synthetic:token',
+   'https://127.0.0.1/wp/synthetic:token',
+   'https://fcm.googleapis.com:444/wp/synthetic:token',
+   'https://fcm.googleapis.com@unapproved.example/wp/synthetic:token',
+   'https://fcm.googleapis.com/wp/synthetic:token#fragment'
+ ] loop
+   denied:=false;
+   begin perform public.admin_enroll_push(gen_random_uuid(),gen_random_uuid(),
+     'PHONE',endpoint_candidate,repeat('A',87),repeat('B',22),null);
+   exception when invalid_parameter_value then denied:=true;end;
+   if not denied then raise exception 'Invalid colon-bearing endpoint enrollment allowed';end if;
+ end loop;
  -- A normal office session has no direct subscription or raw endpoint
  -- table permission; verifying table emptiness occurs after RESET ROLE.
  execute 'reset role';
@@ -95,10 +112,37 @@ begin
  exception when insufficient_privilege then denied:=true;end;
  if not denied then raise exception 'Contractor read office preferences';end if;
  denied:=false;
+ begin perform public.admin_alert_target(issue_id);
+ exception when insufficient_privilege then denied:=true;end;
+ if not denied then raise exception 'Contractor opened office alert target';end if;
+ denied:=false;
  begin perform public.admin_alert_receipt_action(gen_random_uuid(),issue_id,null,
    'ACKNOWLEDGE',null);
  exception when insufficient_privilege then denied:=true;end;
  if not denied then raise exception 'Contractor marked office issue read';end if;
+ execute 'reset role';
+ -- Check both existing ordinary paths and colon-bearing provider paths.
+ if not private.valid_admin_push_endpoint('https://fcm.googleapis.com/fcm/send/synthetic-only')
+    or not private.valid_admin_push_endpoint('https://fcm.googleapis.com/fcm/send/synthetic:token')
+    or not private.valid_admin_push_endpoint('https://fcm.googleapis.com/wp/synthetic:token')
+ then raise exception 'Supported FCM registration path rejected';end if;
+ -- Existing alert ledger, disposable-only synthetic events: the newest
+ -- resolved issues must not occupy the current feed's 25 eligible slots.
+ for i in 1..26 loop
+   perform private.admin_alert_sync_fact(w,current_run,'APP_OR_SYNC_PROBLEM','active-page-'||i,'v1');
+ end loop;
+ for i in 1..30 loop
+   act:=private.admin_alert_sync_fact(w,current_run,'APP_OR_SYNC_PROBLEM','closed-page-'||i,'v1');
+   update private.admin_alert_issues set resolved_at=clock_timestamp() where id=act;
+ end loop;
+ perform set_config('request.jwt.claims',token,true);
+ execute 'set local role authenticated';
+ feed:=public.admin_alert_list(25,null,null);
+ if jsonb_array_length(feed->'alerts')<>25 or feed->'next_cursor'='null'::jsonb
+ then raise exception 'Resolved issues starved eligible paging: %',feed;end if;
+ feed:=public.admin_alert_list(25,(feed->'next_cursor'->>'at')::timestamptz,
+    (feed->'next_cursor'->>'issue_id')::uuid);
+ if jsonb_array_length(feed->'alerts')<1 then raise exception 'Second eligible page disappeared';end if;
  execute 'reset role';
  -- The worker has no subscription to send to by default; deliberately
  -- unconfigured push runtime cannot produce or claim outgoing notifications.
@@ -130,7 +174,7 @@ declare
  org uuid:='00000000-0000-0000-0000-000000000001';
  admin_id uuid:='00000000-0000-0000-0000-000000000010';
  contractor uuid:='00000000-0000-0000-0000-000000000011';
- wo uuid; run uuid; instance uuid; action uuid; device uuid:=gen_random_uuid();
+ wo uuid; run uuid; instance uuid; rev uuid; action uuid; device uuid:=gen_random_uuid();
  pref jsonb; enrollment jsonb; claim jsonb; finished jsonb; prepared jsonb;
  adminjwt text;workerjwt text;
 begin
@@ -147,7 +191,7 @@ begin
  pref:=public.admin_set_notification_preferences(gen_random_uuid(),
    'ASSIGNMENT_NEEDS_ACCEPT',action,true,true,false,1440,null,null,null);
  enrollment:=public.admin_enroll_push(gen_random_uuid(),device,'PHONE',
-   'https://fcm.googleapis.com/fcm/send/synthetic-only',
+   'https://fcm.googleapis.com/wp/synthetic:token',
    repeat('A',87),repeat('B',22),null);
  if enrollment->>'enabled'<>'true' then raise exception 'Explicit Push enrollment failed';end if;
  execute 'reset role';
@@ -157,12 +201,13 @@ begin
  perform set_config('request.jwt.claims',adminjwt,true);
  execute 'set local role authenticated';
  select (x->>'work_order_id')::uuid into wo
-  from public.admin_create_work_order_v4(false,'PUSH-DISPOSABLE-'||gen_random_uuid(),
+  from fwh_test_fixtures.legacy_create_work_order_v4(false,'PUSH-DISPOSABLE-'||gen_random_uuid(),
    'Synthetic push job','CHECK','',current_date,contractor,
    jsonb_build_object('schema',1,'revision',gen_random_uuid(),
     'total',jsonb_build_object('enabled',false,'minimum',0),'items','[]'::jsonb)) x;
  execute 'reset role';
  select current_run_id into run from public.work_orders where id=wo;
+ select (requirement_snapshot->>'revision')::uuid into rev from public.work_order_runs where id=run;
  select id into instance from public.work_order_assignments where run_id=run
    and assignment_ended_at is null;
  perform set_config('request.jwt.claims',jsonb_build_object('role','service_role')::text,true);
@@ -174,6 +219,8 @@ begin
  if claim->>'alert_id' is null or claim->>'vapid_public_key'<>repeat('C',87)
    or claim->>'endpoint' not like 'https://fcm.googleapis.com/%' then
    raise exception 'Trusted claim lost exact endpoint/VAPID or scope: %',claim;end if;
+ if claim->>'endpoint' is distinct from 'https://fcm.googleapis.com/wp/synthetic:token'
+ then raise exception 'Colon-bearing registration path was altered before claim';end if;
  finished:=public.service_finish_admin_push((claim->>'job_id')::uuid,
   (claim->>'worker_id')::uuid,(claim->>'generation')::bigint,202);
  if finished->>'state'<>'PUSH_ACCEPTED_BY_SERVICE'
@@ -194,6 +241,26 @@ begin
       and a->>'acknowledgment_received_at' is not null)
  then raise exception 'Push send invented contractor human Accept';end if;
  execute 'reset role';
+ -- The actual action engine rejects a reported clock conflict, then accepts
+ -- a corrected action for the same immutable assignment. No offline guess.
+ perform set_config('request.jwt.claims',workerjwt,true);
+ execute 'set local role authenticated';
+ prepared:=public.accept_field_action_v4(gen_random_uuid(),wo,run,instance,'START',
+   to_char(now()+interval '1 hour','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+   rev,null,'');
+ execute 'reset role';
+ if prepared->>'reason'<>'CLOCK_REVIEW' or not exists(select 1 from private.admin_alert_issues
+   where work_order_id=wo and alert_type='APP_OR_SYNC_PROBLEM' and resolved_at is null)
+ then raise exception 'Reported sync conflict not represented: %',prepared;end if;
+ execute 'set local role authenticated';
+ prepared:=public.accept_field_action_v4(gen_random_uuid(),wo,run,instance,'START',
+   to_char(now(),'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+   rev,null,'');
+ execute 'reset role';
+ if prepared->>'outcome'<>'APPLIED' or exists(select 1 from private.admin_alert_issues
+   where work_order_id=wo and alert_type='APP_OR_SYNC_PROBLEM' and resolved_at is null)
+ then raise exception 'Verified same-assignment resolution did not reconcile alert: %',prepared;end if;
+
  if has_function_privilege('authenticated','public.service_claim_admin_push(uuid)','EXECUTE')
   or has_function_privilege('anon','public.service_prepare_admin_push(uuid,integer)','EXECUTE')
   or has_table_privilege('authenticated','private.admin_notification_outbox','SELECT')

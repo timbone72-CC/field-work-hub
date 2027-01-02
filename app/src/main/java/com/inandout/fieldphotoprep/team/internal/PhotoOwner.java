@@ -8,7 +8,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** One application-scoped original/file owner; cleanup is independently release-gated OFF. */
+/** One application-scoped original/file owner; cleanup is independently release-gated. */
 final class PhotoOwner {
     final ExecutorService io=Executors.newSingleThreadExecutor();
     private final File directory;
@@ -27,7 +27,7 @@ final class PhotoOwner {
         this(context,dao,cleanupDao,sessions,BuildConfig.AUTOMATIC_CLEANUP_ENABLED);
     }
 
-    // Test seam. Production always uses the BuildConfig switch above.
+    // Test seam. Production uses the normal build's cleanup setting.
     PhotoOwner(Context context,CachedWorkOrderDao dao,PhotoCleanupDao cleanupDao,
                SessionCoordinator sessions,boolean cleanupEnabled) {
         directory=new File(context.getFilesDir(),"protected-photos");

@@ -104,6 +104,8 @@ def race(first_kind, second_kind):
         c.execute('delete from public.photos where work_order_id=%s', (wo,))
         c.execute('delete from public.photo_finish_sets where work_order_id=%s', (wo,))
         c.execute('delete from public.work_order_assignments where run_id=%s', (run,))
+        # Remove only this disposable race fixture's generated alert facts before its run.
+        c.execute('delete from private.admin_alert_issues where work_order_id=%s', (wo,))
         c.execute('delete from public.work_order_runs where id=%s', (run,))
         c.execute('delete from public.work_orders where id=%s', (wo,))
     print(f'PASS Phase 4 {first_kind} then {second_kind}: real lock wait, preserved metadata and atomic outcome')

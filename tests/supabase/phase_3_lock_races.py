@@ -67,6 +67,8 @@ def run_race(first_kind,second_kind):
             assert status=='CANCELLED' and count==1
         c.execute('delete from public.field_actions where work_order_id=%s',(wo,))
         c.execute('delete from public.work_order_assignments where run_id=%s',(run,))
+        # Remove only this disposable race fixture's generated alert facts before its run.
+        c.execute('delete from private.admin_alert_issues where work_order_id=%s', (wo,))
         c.execute('delete from public.work_order_runs where id=%s',(run,))
         c.execute('delete from public.work_orders where id=%s',(wo,))
     print(f'PASS {first_kind} then {second_kind}: observed real lock wait and atomic result')

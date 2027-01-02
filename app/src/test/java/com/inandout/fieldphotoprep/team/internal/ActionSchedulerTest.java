@@ -35,7 +35,8 @@ public class ActionSchedulerTest {
         PeriodicWorkRequest request = ActionScheduler.readinessRequest("owner", "org");
         assertEquals(NetworkType.CONNECTED,
                 request.getWorkSpec().constraints.getRequiredNetworkType());
-        assertEquals(TimeUnit.HOURS.toMillis(24), request.getWorkSpec().intervalDuration);
+        assertEquals(BuildConfig.AUTOMATIC_CLEANUP_ENABLED ? TimeUnit.MINUTES.toMillis(15)
+                : TimeUnit.HOURS.toMillis(24), request.getWorkSpec().intervalDuration);
         assertEquals(3, request.getWorkSpec().input.getKeyValueMap().size());
         assertEquals("owner", request.getWorkSpec().input.getString("owner"));
         assertEquals("org", request.getWorkSpec().input.getString("org"));
@@ -45,15 +46,31 @@ public class ActionSchedulerTest {
     }
 
     @Test
-    public void testReadinessBuildNeverEnablesDestructiveCleanupOrWrongBackend() {
-        assertFalse(BuildConfig.AUTOMATIC_CLEANUP_ENABLED);
+    public void normalBuildSchedulesGuardedCleanup() {
+        if (BuildConfig.AUTOMATIC_CLEANUP_ENABLED) {
+            assertTrue(BuildConfig.FIELD_SYNC_ENABLED);
+            assertTrue(BuildConfig.CLEANUP_READINESS_POLLING_ENABLED);
+            PeriodicWorkRequest cleanup=ActionScheduler.cleanupRequest("owner","org");
+            assertEquals(TimeUnit.MINUTES.toMillis(15),cleanup.getWorkSpec().intervalDuration);
+            assertTrue(cleanup.getWorkSpec().input.getBoolean("cleanup_only",false));
+            assertFalse(cleanup.getWorkSpec().input.getBoolean("readiness_only",false));
+            assertNotEquals(ActionScheduler.cleanupWorkName("owner","org"),
+                    ActionScheduler.readinessWorkName("owner","org"));
+        } else {
+            assertFalse(BuildConfig.FIELD_SYNC_ENABLED);
+        }
         if (BuildConfig.CLEANUP_READINESS_POLLING_ENABLED) {
             assertTrue(BuildConfig.FIELD_SYNC_ENABLED);
-            assertEquals(42, BuildConfig.VERSION_CODE);
+            // Exact candidate version is verified at the frozen APK identity gate.
+            // Normal internal TEST versions are even and can advance beyond v42.
+            assertTrue(BuildConfig.VERSION_CODE >= 42);
+            assertEquals(0, BuildConfig.VERSION_CODE % 2);
             assertEquals("https://vyocaujuwrivoqynvitm.supabase.co",
                     SupabaseConfig.PROJECT_URL);
         } else if (!BuildConfig.FIELD_SYNC_ENABLED) {
-            assertTrue(BuildConfig.VERSION_CODE == 41 || BuildConfig.VERSION_CODE == 43);
+            // Recovery-only versions are odd and must never enable field sync.
+            assertTrue(BuildConfig.VERSION_CODE >= 41);
+            assertEquals(1, BuildConfig.VERSION_CODE % 2);
         }
     }
 

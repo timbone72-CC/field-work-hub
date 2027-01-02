@@ -16,7 +16,7 @@ function rig(fail = false) {
   const elements = Object.fromEntries([
     'notification-settings', 'notification-list', 'notification-count',
     'notification-push-enable', 'notification-push-disable',
-    'notification-org-timezone', 'notification-timezone-save', 'notification-push-status'
+    'notification-org-timezone', 'notification-timezone-save', 'notification-push-status','notification-push-result'
   ].map(id => [id, {
     children: ['stale-action'], textContent: 'old server state', disabled: false, value: '',
     replaceChildren(...children) { this.children = children; }
@@ -24,6 +24,7 @@ function rig(fail = false) {
   const messages = [], calls = [];
   const types = Array.from({length: 9}, (_, i) => ({type: 'TYPE_' + i}));
   const context = {
+    pendingPermission:null,cancelPendingPermission(){this.pendingPermission=null;},
     seq: 0, settings: {old: true}, issues: [{id: 'old', current: true}],
     fetching: false, fetchingToken: null,
     owner: '', organization: '', accessToken: 'current-token',

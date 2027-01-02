@@ -352,6 +352,15 @@ final class SupabaseApi
     }
 
     @Override
+    public void reportProgress(String accessToken, PhotoTransfer row, long offset) throws Exception {
+        JSONObject request = new JSONObject();
+        request.put("p_photo", row.photoId);
+        request.put("p_transfer_version", row.transferVersion);
+        request.put("p_offset", offset);
+        postRpc(accessToken, "report_photo_transfer_progress", request);
+    }
+
+    @Override
     public PhotoTransferCoordinator.Status status(String accessToken, PhotoTransfer row)
             throws Exception {
         JSONObject request = new JSONObject();

@@ -62,8 +62,8 @@ public final class MainActivity extends Activity {
     private Button updateCheckButton;
     private Button updateAppButton;
     private TextView updateStatus;
-    private Button readinessTestButton;
-    private TextView readinessTestStatus;
+    private Button cleanupStatusButton;
+    private TextView cleanupStatusText;
     private UpdateReleasePolicy.Candidate availableUpdate;
     private File pendingInstallerApk;
     private Button refreshAssignmentsButton;
@@ -121,7 +121,7 @@ public final class MainActivity extends Activity {
                                                         && currentSession.userId.equals(s.userId)
                                                         && currentSession.organizationId.equals(
                                                                 s.organizationId))
-                                                    renderWorkOrders(cached);
+                                                    showCachedWorkOrders(cached);
                                             });
                                 });
                     } catch (java.util.concurrent.RejectedExecutionException ignored) {
@@ -287,16 +287,15 @@ public final class MainActivity extends Activity {
         accountPane.addView(updateStatus);
 
         if (BuildConfig.CLEANUP_READINESS_POLLING_ENABLED) {
-            readinessTestButton = new Button(this);
-            readinessTestButton.setText("Check photo readiness (TEST — read-only)");
-            readinessTestButton.setContentDescription("Check up to eight privately received photos; never delete originals");
-            readinessTestButton.setOnClickListener(v -> checkReadinessNow());
-            FwhVisualStyle.button(readinessTestButton, false);
-            accountPane.addView(readinessTestButton, matchWrap());
-            readinessTestStatus = text(
-                    "TEST only: checks delivery readiness and keeps originals. Cleanup is disabled.", 13, false);
-            FwhVisualStyle.body(readinessTestStatus);
-            accountPane.addView(readinessTestStatus);
+            cleanupStatusButton = new Button(this);
+            cleanupStatusButton.setText("Check photo cleanup status");
+            cleanupStatusButton.setContentDescription("Read your local cleanup history; does not start cleanup");
+            cleanupStatusButton.setOnClickListener(v -> checkCleanupStatus());
+            FwhVisualStyle.button(cleanupStatusButton, false);
+            accountPane.addView(cleanupStatusButton, matchWrap());
+            cleanupStatusText = text("Eligible delivered photos are cleaned automatically. This button only reads status.", 13, false);
+            FwhVisualStyle.body(cleanupStatusText);
+            accountPane.addView(cleanupStatusText);
         }
 
         // Work Orders has one scroll owner: search/refresh/navigation stay above the list.
@@ -414,7 +413,8 @@ public final class MainActivity extends Activity {
                                                 true,
                                                 getString(R.string.assignments_refreshed)));
                     } catch (IOException error) {
-                        postStatus(operation, sessionGeneration, "Offline — showing last downloaded assignments.");
+                        postStatus(operation, sessionGeneration,
+                                "Last refresh failed — saved assignments available. Tap Refresh to retry.");
                     } catch (SupabaseApi.ApiException error) {
                         if (error.statusCode == 403 && runtime.sessions.matches(sessionGeneration,
                                 saved.userId, saved.organizationId)) {
@@ -540,16 +540,15 @@ public final class MainActivity extends Activity {
         }
 
         identityText.setText("Account: " + session.email + "\nRole: " + session.role);
-        if (readinessTestButton != null) {
-            readinessTestButton.setVisibility("CONTRACTOR".equals(session.role)
+        if (cleanupStatusButton != null) {
+            cleanupStatusButton.setVisibility("CONTRACTOR".equals(session.role)
                     ? View.VISIBLE : View.GONE);
-            readinessTestButton.setEnabled(true);
+            cleanupStatusButton.setEnabled(true);
         }
-        if (readinessTestStatus != null) {
+        if (cleanupStatusText != null) {
             // Never carry a former owner's HELD count into a new account.
-            readinessTestStatus.setText(
-                    "TEST only: checks delivery readiness and keeps originals. Cleanup is disabled.");
-            readinessTestStatus.setVisibility("CONTRACTOR".equals(session.role)
+            cleanupStatusText.setText("Eligible delivered photos are cleaned automatically. This button only reads status.");
+            cleanupStatusText.setVisibility("CONTRACTOR".equals(session.role)
                     ? View.VISIBLE : View.GONE);
         }
         if (serverVerified) {
@@ -602,7 +601,7 @@ public final class MainActivity extends Activity {
                                     progress.setVisibility(View.GONE);
                                     refreshAssignmentsButton.setEnabled(true);
                                     statusText.setText(
-                                            "Offline — downloaded assignments remain available.");
+                                            "Last refresh failed — saved assignments available. Tap Refresh to retry.");
                                 });
                     } catch (SupabaseApi.ApiException error) {
                         if (error.statusCode == 403 && runtime.sessions.matches(sessionGeneration,
@@ -691,6 +690,41 @@ public final class MainActivity extends Activity {
             workOrdersScroll.post(() -> workOrdersScroll.scrollTo(0, previousScroll));
         }
         if (PAGE_DETAIL.equals(selectedPage)) renderSelectedWorkOrder();
+    }
+
+    /** A background worker may confirm a specific assignment even if the last
+     *  foreground list refresh failed. Clear only that outdated status; never
+     *  infer global connectivity from a cached row or a network signal. */
+    private void showCachedWorkOrders(List<SupabaseApi.WorkOrder> cached) {
+        boolean officeConfirmed = hasNewOfficeReceipt(downloadedWorkOrders, cached);
+        renderWorkOrders(cached);
+        String status = statusText.getText().toString();
+        if (officeConfirmed && (status.startsWith("Offline — ")
+                || status.startsWith("Last refresh failed — ")
+                || status.equals("Saved on this phone — waiting to sync."))) {
+            statusText.setText("Office confirmed a work update. Refresh for latest assignments.");
+        }
+    }
+
+    /** Only a newly observed server receipt on the same exact assignment/run
+     *  can supersede the last failed refresh or locally pending status. */
+    static boolean hasNewOfficeReceipt(
+            List<SupabaseApi.WorkOrder> previous, List<SupabaseApi.WorkOrder> cached) {
+        for (SupabaseApi.WorkOrder current : cached) {
+            if (current.assignmentInstanceId.isEmpty()) continue;
+            for (SupabaseApi.WorkOrder old : previous) {
+                if (!current.id.equals(old.id)
+                        || !current.currentRunId.equals(old.currentRunId)
+                        || !current.assignmentInstanceId.equals(old.assignmentInstanceId))
+                    continue;
+                if ((!current.acknowledgmentReceivedAt.isEmpty()
+                            && old.acknowledgmentReceivedAt.isEmpty())
+                        || (!current.assignmentReceivedAt.isEmpty()
+                            && old.assignmentReceivedAt.isEmpty()))
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static boolean matchesWorkOrderSearch(
@@ -951,6 +985,9 @@ public final class MainActivity extends Activity {
                 // separate, reachable secondary action during photo collection.
                 styleWorkAction(action, start && action.isEnabled());
                 card.addView(action);
+                if (start && workOrder.acknowledgmentReceivedAt.isEmpty()
+                        && !workOrder.acceptPending)
+                    card.addView(text("Starting work also accepts this assignment.", 14, false));
                 if (workOrder.assignmentInstanceId.isEmpty())
                     card.addView(
                             text("Refresh Assignments online to enable field actions.", 14, false));
@@ -1217,36 +1254,45 @@ public final class MainActivity extends Activity {
     }
 
 
-    /** Explicit TEST-only observation of the same owner-scoped bounded read path. */
-    private void checkReadinessNow() {
+    /** Read-only account-scoped cleanup status. Never triggers polling or deletion. */
+    private void checkCleanupStatus() {
         SupabaseApi.AuthSession expected = currentSession;
-        if (!BuildConfig.CLEANUP_READINESS_POLLING_ENABLED
-                || expected == null || !"CONTRACTOR".equals(expected.role)
-                || readinessTestButton == null) return;
+        if (expected == null || !"CONTRACTOR".equals(expected.role)
+                || cleanupStatusButton == null) return;
         long generation = runtime.sessions.generation();
         long operation = sessionOperations.capture();
-        readinessTestButton.setEnabled(false);
-        readinessTestStatus.setText("TEST: checking up to eight photos for readiness only…");
+        cleanupStatusButton.setEnabled(false);
+        cleanupStatusText.setText("Checking saved cleanup history…");
         executor.execute(() -> {
             try {
-                int attempted = runtime.pollReadiness(expected.userId,
-                        expected.organizationId, Thread.currentThread()::isInterrupted);
-                int held = runtime.sessions.local(generation, expected,
-                        () -> runtime.cleanupDao.heldReadinessCount(
-                                expected.userId, expected.organizationId));
-                postIfCurrent(operation, generation, () -> {
-                    readinessTestButton.setEnabled(true);
-                    readinessTestStatus.setText("TEST read-only: checked " + attempted
-                            + " photo candidate(s); " + held + " previously saved HELD"
-                            + " readiness snapshot(s) for this account."
-                            + " Ineligible/offline results do not count as delivery."
-                            + " No originals were deleted.");
+                String status=runtime.sessions.local(generation,expected,()->{
+                    PhotoCleanupDao dao=runtime.cleanupDao;
+                    String owner=expected.userId,org=expected.organizationId;
+                    String result="Cleaned: "+dao.cleanupStateCount(owner,org,"CLEANED")
+                        +"; held: "+dao.cleanupStateCount(owner,org,"HELD")
+                        +"; ready: "+dao.cleanupStateCount(owner,org,"READY")
+                        +"; cleaning: "+dao.cleanupStateCount(owner,org,"CLEANING")+".";
+                    PhotoCleanupJournal sample=dao.cleanedExample(owner,org);
+                    if(sample!=null) {
+                        ProtectedPhoto photo=dao.photo(sample.photoId);
+                        if(photo!=null&&owner.equals(photo.ownerId)&&org.equals(photo.organizationId)) {
+                            result+=" Example "+photo.id.substring(0,Math.min(8,photo.id.length()))
+                                +": journal "+sample.state+"; original "
+                                +(new java.io.File(photo.originalPath).exists()?"present":"absent")
+                                +"; prepared "
+                                +(new java.io.File(photo.preparedPath).exists()?"present":"absent")+".";
+                        }
+                    }
+                    return result;
                 });
-            } catch (Exception blocked) {
-                postIfCurrent(operation, generation, () -> {
-                    readinessTestButton.setEnabled(true);
-                    readinessTestStatus.setText("TEST readiness check unavailable."
-                            + " Saved photo evidence remains protected. No deletion.");
+                postIfCurrent(operation,generation,()->{
+                    cleanupStatusButton.setEnabled(true);
+                    cleanupStatusText.setText(status);
+                });
+            } catch(Exception unavailable) {
+                postIfCurrent(operation,generation,()->{
+                    cleanupStatusButton.setEnabled(true);
+                    cleanupStatusText.setText("Cleanup status unavailable. No cleanup was started by this button.");
                 });
             }
         });

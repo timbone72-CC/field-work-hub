@@ -2,8 +2,8 @@
  * authority, revisions, manifest content, worker permissions and idempotency. */
 const ClientRelease = (() => {
   let wo = '', seq = 0, config = null, pkg = null, chosen = new Set(), photoFacts = [];
-  let savedNotes = '', savedPhotoIds = [], busy = false, loaded = false, previewedHash = null, tooMany = false;
-  let paged=false, photoCursor=null, paging=false, statusRead=null;
+  let savedNotes = '', savedPhotoIds = [], busy = false, loaded = false, destinationVerified = false, tooMany = false;
+  let paged=false, photoCursor=null, paging=false, statusRead=null, sendAttempt=null;
   const el = id => document.getElementById(id);
   const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const status = (id, message) => { el(id).textContent = message; };
@@ -20,8 +20,8 @@ const ClientRelease = (() => {
   function reset() {
     seq++; wo=''; config=null; pkg=null; chosen.clear(); photoFacts=[];
     ClientFolderLayout.reset();
-    busy=false; loaded=false; savedNotes=''; savedPhotoIds=[]; previewedHash=null; tooMany=false;
-    paged=false;photoCursor=null;paging=false;statusRead=null;
+    busy=false; loaded=false; savedNotes=''; savedPhotoIds=[]; destinationVerified=false; tooMany=false;
+    paged=false;photoCursor=null;paging=false;statusRead=null;sendAttempt=null;
     el('release-photos-more').hidden=true;el('release-photo-count').textContent='No photos selected.';
     el('release-exact-preview').hidden=true; el('release-exact-preview').textContent='';
     for(const id of ['release-status','review-policy-status','release-coverage','release-target']) {
@@ -33,8 +33,6 @@ const ClientRelease = (() => {
     el('release-company').disabled=true; el('release-photo-list').replaceChildren();
     el('release-send').disabled=true;
     el('release-approve').disabled=true;
-    el('release-approve-send').disabled=true;
-    el('release-preview').disabled=true;
     el('release-save').disabled=true;
   }
   function dirty() { return wo && (el('release-notes').value!==savedNotes
@@ -69,21 +67,29 @@ const ClientRelease = (() => {
       'Required photo checks: Passed',
       ...(manifest.correction_obligations?.length?['Follow-up photo requirements: Passed']:[]),
       '', 'Client notes: '+(manifest.client_notes||'None'),
-      '', 'Approve for later saves approval without sending. Approve & send now requests delivery.'
+      ''
     ].join('\n');
   }
   function packageStatusText(pkg) {
     return pkg?.status==='APPROVED' && pkg.send_blocked_reason
         ? `Package APPROVED. ${pkg.send_blocked_reason}`
-        : pkg?.status==='DRAFT' ? 'Package DRAFT. Preview it, then approve for later or approve and send now.'
+        : pkg?.status==='DRAFT' ? 'Package DRAFT. Ready for selection changes or Send to client.'
         : pkg?.status==='APPROVED' ? 'Package APPROVED. Saved for later; delivery has not been requested.'
         : pkg?.status==='DELIVERED' ? 'Package DELIVERED. Client delivery receipt confirmed.'
         : pkg ? `Package ${pkg.status}. Delivery is not confirmed until a verified receipt is recorded.`
-        : 'No package saved. Choose your photos and save a draft.';
+        : 'No package saved. Choose the photos for this delivery.';
   }
-  function canApprove() {
-    return loaded&&!busy&&pkg?.status==='DRAFT'&&pkg.ready_to_approve===true&&!dirty()
-      &&!!previewedHash&&previewedHash===pkg.manifest_sha256;
+  function samePhotoIds(ids, photos) {
+    return Array.isArray(photos) && ids.length===photos.length
+      && JSON.stringify(ids.slice().sort())===JSON.stringify(photos.map(p=>p.photo_id).sort());
+  }
+  function canPrepare() {
+    return loaded&&!busy&&!paging&&!tooMany&&destinationVerified&&!!config?.client_company_id
+      &&(!pkg||pkg.status==='DRAFT');
+  }
+  function canSend() {
+    return canPrepare() || (loaded&&!busy&&!paging&&pkg?.status==='APPROVED'
+      &&pkg.can_send===true&&!dirty());
   }
   function buttons() {
     const assigned=!!config?.client_company_id, frozen=pkg && !['DRAFT'].includes(pkg.status);
@@ -96,17 +102,14 @@ const ClientRelease = (() => {
     el('release-new-company').disabled=!loaded||busy||assigned;
     el('release-notes').disabled=!loaded||busy||!!frozen;
     el('release-save').disabled=!loaded||busy||!assigned||!!frozen||tooMany;
-    el('release-preview').disabled=!loaded||busy||!pkg||pkg.status!=='DRAFT'||dirty();
-    el('release-approve').disabled=!canApprove();
-    el('release-approve-send').disabled=!canApprove();
-    // Backend returns can_send only for the exact currently approved manifest.
-    el('release-send').disabled=!loaded||busy||!pkg||pkg.status!=='APPROVED'||pkg.can_send!==true||dirty();
+    el('release-approve').disabled=!canPrepare();
+    el('release-send').disabled=!canSend();
     el('release-photos-more').disabled=!loaded||busy||paging||!photoCursor;
   }
   async function load(id, tab='delivery') {
     if (!id || !accessToken) return;
     if (wo!==id) reset();
-    previewedHash=null; el('release-exact-preview').hidden=true;
+    destinationVerified=false; el('release-exact-preview').hidden=true;
     wo=id; const n=++seq, token=accessToken;
     loaded=false; buttons();
     status('release-status','Loading current client and package state…');
@@ -142,7 +145,8 @@ const ClientRelease = (() => {
       el('release-photos-more').hidden=!photoCursor;
       savedNotes=pkg?.notes||'';el('release-notes').value=savedNotes;
       renderPhotos();
-      el('release-target').textContent=response.destination?.verified===true
+      destinationVerified=response.destination?.verified===true;
+      el('release-target').textContent=destinationVerified
         ? `Destination verified for ${response.destination.company_name} (company private configuration)`
         : 'No verified active destination. Package approval and Send remain blocked.';
       el('release-coverage').textContent=(tooMany?'Photo selection is unavailable until paging is verified. ':'')
@@ -163,6 +167,7 @@ const ClientRelease = (() => {
       cb.disabled=busy||(pkg&&pkg.status!=='DRAFT');
       cb.addEventListener('change',()=>{
         if(cb.checked)chosen.add(p.photo_id);else chosen.delete(p.photo_id);
+        el('release-exact-preview').hidden=true;
         el('release-photo-count').textContent=chosen.size+' photos selected for client package'+
           ' · '+photoFacts.length+' verified photos currently loaded.';
         buttons();
@@ -188,6 +193,7 @@ const ClientRelease = (() => {
       if(reload)await load(id);
       return result;
     }catch(error){if(valid(n,id,token)){status('release-status',error.message+' Reload current job before retrying.');
+      if(kind==='admin_save_package_draft')loaded=false;
       if(kind==='admin_set_review_required')status('review-policy-status',error.message+' No policy change was confirmed.');}}
     finally{if(wo===id && token===accessToken)setBusy(false);}
   }
@@ -199,49 +205,100 @@ const ClientRelease = (() => {
         p_photo_ids:[...chosen]});
     return !!result;
   }
-  async function approveAndSend(){
-    if(!canApprove())return;
-    const id=wo,n=seq,token=accessToken,packageId=pkg.id;
-    const revision=pkg.revision,hash=previewedHash;
-    if(!confirm('Approve this exact reviewed package and queue it for client delivery now?'))return;
-    if(!valid(n,id,token)||!canApprove()||pkg.id!==packageId||pkg.revision!==revision)return;
+  // One deliberate Send click authorizes only this selection. The existing
+  // server draft, exact preview, approval and queue operations remain distinct.
+  async function approveAndSend(send=true){
+    if(send?!canSend():!canPrepare())return;
+    const id=wo,n=seq,token=accessToken,companyId=config?.client_company_id;
+    const ids=[...chosen],notes=el('release-notes').value,prior=pkg;
+    if(!valid(n,id,token)||!editSection.open||el('job-delivery').hidden)return;
+    const attempt={};sendAttempt=attempt;
+    const active=()=>sendAttempt===attempt&&valid(n,id,token)&&editSection.open&&!el('job-delivery').hidden;
     setBusy(true);
-    let approved=false;
+    let approved=prior?.status==='APPROVED',summary='';
     try {
-      status('release-status','Approving the reviewed package…');
-      const result=await rpc('admin_approve_package',{p_action:crypto.randomUUID(),
-        p_wo:id,p_package:packageId,p_expected_revision:revision,p_manifest_sha256:hash},token);
-      if(!valid(n,id,token))return;
-      if(result.package_id!==packageId||result.status!=='APPROVED'
-          ||!UUID.test(result.revision)||result.manifest_sha256!==hash)
-        throw Error('Approval result could not be confirmed.');
-      approved=true;
+      let current=prior;
+      if(!approved){
+        if(!prior||dirty()){
+          status('release-status','Saving selected photos and notes…');
+          const saved=await rpc('admin_save_package_draft',{p_action:crypto.randomUUID(),p_wo:id,
+            p_expected_revision:prior?.revision||null,p_notes:notes,p_photo_ids:ids},token);
+          if(!active())return;
+          if(!UUID.test(saved.id)||!UUID.test(saved.revision)||saved.status!=='DRAFT'
+              ||(prior&&saved.id!==prior.id))throw Error('Draft save could not be confirmed.');
+          current={id:saved.id,revision:saved.revision};
+        }
+        const state=await rpc('admin_package_state',{p_wo:id},token);
+        if(!active())return;
+        const draft=state.package;
+        if(state.work_order_id!==id||draft?.id!==current.id||draft.revision!==current.revision
+            ||draft.status!=='DRAFT'||draft.notes!==notes||!samePhotoIds(ids,draft.photos))
+          throw Error('Saved selection changed; reload before approval.');
+        pkg=draft;savedNotes=notes;savedPhotoIds=ids.slice();
+        destinationVerified=state.destination?.verified===true;
+        if(!destinationVerified||draft.ready_to_approve!==true){
+          status('release-status',state.coverage_message||'Selected photos or destination require review before sending.');
+          return;
+        }
+        status('release-status','Checking exact package…');
+        const exact=await rpc('admin_preview_package',{p_wo:id,p_package:draft.id,
+          p_expected_revision:draft.revision},token);
+        if(!active())return;
+        const m=exact.manifest,hash=exact.manifest_sha256;
+        if(exact.package_id!==draft.id||exact.revision!==draft.revision
+            ||!/^[a-f0-9]{64}$/.test(hash)||hash!==draft.manifest_sha256
+            ||m?.client_company_id!==companyId||m.client_notes!==notes
+            ||m.review_required!==config.review_required||!samePhotoIds(ids,m.selected_photos)
+            ||m.selected_photos.some(photo=>{
+              const fact=photoFacts.find(p=>p.photo_id===photo.photo_id);
+              return fact&&(fact.transfer_version!==photo.transfer_version||fact.decision!==photo.review_decision);
+            }))throw Error('Exact package changed; reload before approval.');
+        summary=packageSummary(m);
+        el('release-exact-preview').textContent=summary;el('release-exact-preview').hidden=false;
+        status('release-status','Approving the verified package…');
+        const result=await rpc('admin_approve_package',{p_action:crypto.randomUUID(),p_wo:id,
+          p_package:draft.id,p_expected_revision:draft.revision,p_manifest_sha256:hash},token);
+        if(!active())return;
+        if(result.package_id!==draft.id||result.status!=='APPROVED'
+            ||!UUID.test(result.revision)||result.manifest_sha256!==hash)
+          throw Error('Approval result could not be confirmed.');
+        approved=true;
+        current={id:result.package_id,revision:result.revision,manifest_sha256:hash};
+      }
       const checked=await rpc('admin_package_state',{p_wo:id},token);
-      if(!valid(n,id,token))return;
-      const current=checked.package;
-      if(checked.work_order_id!==id||current?.id!==packageId
-          ||current.status!=='APPROVED'||current.revision!==result.revision
-          ||current.manifest_sha256!==hash)
+      if(!active())return;
+      const exactApproved=checked.package;
+      const hash=current.manifest_sha256;
+      if(checked.work_order_id!==id||exactApproved?.id!==current.id
+          ||exactApproved.status!=='APPROVED'||exactApproved.revision!==current.revision
+          ||!/^[a-f0-9]{64}$/.test(hash)||exactApproved.manifest_sha256!==hash
+          ||exactApproved.notes!==notes||!samePhotoIds(ids,exactApproved.photos))
         throw Error('The approved package changed before Send.');
-      if(current.can_send!==true)
-        throw Error(current.send_blocked_reason||'Client delivery is currently unavailable.');
-      status('release-status','Approval saved. Requesting delivery…');
-      const queued=await rpc('admin_queue_package',{p_action:crypto.randomUUID(),
-        p_wo:id,p_package:packageId,p_expected_revision:result.revision,
-        p_manifest_sha256:hash},token);
-      if(!valid(n,id,token))return;
-      if(queued.package_id!==packageId||queued.status!=='QUEUED'
-          ||!UUID.test(queued.revision)||queued.manifest_sha256!==hash)
-        throw Error('Send result could not be confirmed.');
+      // Approval for later is an optional existing operation, never a prerequisite click.
+      if(send){
+        if(exactApproved.can_send!==true)
+          throw Error(exactApproved.send_blocked_reason||'Client delivery is currently unavailable.');
+        status('release-status','Requesting client delivery…');
+        const queued=await rpc('admin_queue_package',{p_action:crypto.randomUUID(),p_wo:id,
+          p_package:current.id,p_expected_revision:current.revision,p_manifest_sha256:hash},token);
+        if(!active())return;
+        if(queued.package_id!==current.id||queued.status!=='QUEUED'
+            ||!UUID.test(queued.revision)||queued.manifest_sha256!==hash)
+          throw Error('Send result could not be confirmed.');
+      }
+      setBusy(false);
       await load(id);
+      if(valid(n+1,id,token)&&pkg?.id===current.id&&summary){
+        el('release-exact-preview').textContent=summary;el('release-exact-preview').hidden=false;
+      }
     }catch(error){
       if(valid(n,id,token)){
         loaded=false;
         status('release-status',(approved?'Approval saved; delivery not confirmed. '
-          :'Approve and send not confirmed. ')+error.message
+          :'Package operation not confirmed. ')+error.message
           +' Reload the current job to check its saved state before trying again.');
       }
-    }finally{if(wo===id&&token===accessToken)setBusy(false);}
+    }finally{if(sendAttempt===attempt){sendAttempt=null;if(wo===id&&busy)setBusy(false);}}
   }
   // Read only the in-flight package's status on the existing Admin refresh tick.
   async function refreshStatus(){
@@ -253,7 +310,7 @@ const ClientRelease = (() => {
     statusRead=check;
     try {
       const response=await rpc('admin_package_state',{p_wo:id},token);
-      if(!valid(n,id,token)||busy||dirty()||!editSection.open||el('job-delivery').hidden)return;
+      if(!valid(n,id,token)||busy||dirty()||!editSection.open||el('job-delivery').hidden||document.hidden||navigator.onLine===false)return;
       const latest=response.package;
       if(response.work_order_id!==id||latest?.id!==packageId||!UUID.test(latest.revision)
           ||!['QUEUED','DELIVERING','FAILED','UNCERTAIN','DELIVERED'].includes(latest.status))
@@ -312,35 +369,10 @@ const ClientRelease = (() => {
     el('release-assign-company').addEventListener('click',()=>transact('admin_assign_client_company',
       {p_action:crypto.randomUUID(),p_work_order:wo,p_company:el('release-company').value,
         p_expected_policy_revision:config?.revision}));
-    el('release-notes').addEventListener('input',buttons);
+    el('release-notes').addEventListener('input',()=>{el('release-exact-preview').hidden=true;buttons();});
     el('release-save').addEventListener('click',()=>saveDraft());
-    el('release-preview').addEventListener('click',async()=>{
-      if (busy||!wo||!pkg||dirty())return;
-      const id=wo,token=accessToken,n=seq;setBusy(true);
-      try {
-        const exact=await rpc('admin_preview_package',{p_wo:id,p_package:pkg.id,
-          p_expected_revision:pkg.revision},token);
-        if(!valid(n,id,token))return;
-        if(exact.package_id!==pkg.id||exact.revision!==pkg.revision
-          ||exact.manifest_sha256!==pkg.manifest_sha256||!exact.manifest)
-          throw new Error('Manifest changed; reload before approval.');
-        previewedHash=exact.manifest_sha256;
-        const m=exact.manifest;
-        el('release-exact-preview').textContent=packageSummary(m);
-        el('release-exact-preview').hidden=false;
-        status('release-status','Review this package summary, then choose approve for later or approve and send now.');
-      }catch(error){if(valid(n,id,token)){previewedHash=null;status('release-status',error.message);}}
-      finally{if(wo===id&&token===accessToken)setBusy(false);}
-    });
-    el('release-approve').addEventListener('click',()=>transact('admin_approve_package',
-      {p_action:crypto.randomUUID(),p_wo:wo,p_package:pkg?.id,
-        p_expected_revision:pkg?.revision,p_manifest_sha256:pkg?.manifest_sha256}));
-    el('release-approve-send').addEventListener('click',approveAndSend);
-    el('release-send').addEventListener('click',()=>{
-      if(pkg?.can_send!==true||dirty()||!confirm('Queue this exact approved package for client delivery?'))return;
-      transact('admin_queue_package',{p_action:crypto.randomUUID(),p_wo:wo,p_package:pkg?.id,
-        p_expected_revision:pkg?.revision,p_manifest_sha256:pkg?.manifest_sha256});
-    });
+    el('release-approve').addEventListener('click',()=>approveAndSend(false));
+    el('release-send').addEventListener('click',()=>approveAndSend(true));
   }
   return {init,open:load,reset,dirty,saveDraft,refreshStatus};
 })();

@@ -12,7 +12,7 @@ assert.ok(helper >= 0 && helperEnd > helper && first > helperEnd && last > first
   'Retain the real session fence and original enroll/disable/recovery owners');
 
 function rig({old = false, saved = null, failRpc = false, onRead = null,
-  onPermission = null} = {}) {
+  onPermission = null, permission = 'granted', mobile = false} = {}) {
   const operations = [], stored = new Map();
   if(saved) stored.set('user-a:org-a', {...saved});
   const subscription = {
@@ -31,14 +31,14 @@ function rig({old = false, saved = null, failRpc = false, onRead = null,
     accessToken:'token-a',
     currentUser:{id:'user-a',app_metadata:{organization_id:'org-a'}},
     supported:()=>true, scope:()=>new URL('https://fwh.example/dashboard/'),
-    navigator:{userAgent:'Chrome/130.0',serviceWorker:{
+    navigator:{userAgent:mobile?'Android Chrome/130.0':'Chrome/130.0',serviceWorker:{
       async register(){operations.push('register');return worker;},
       async getRegistration(){operations.push('getRegistration');return worker;}
     }},
     Notification:{async requestPermission(){
       operations.push('permission');
       if(onPermission)onPermission(ctx);
-      return 'granted';
+      return permission;
     }},
     crypto:{randomUUID:()=> 'new-device'},
     key:(u,o)=>u+':'+o,
@@ -201,4 +201,51 @@ test('offline sign-out unsubscribes saved local device and keeps revocation pend
   assert.ok(x.actions.indexOf('save-pending')<x.actions.indexOf('unsubscribe'));
   assert.ok(x.actions.indexOf('unsubscribe')<x.actions.indexOf('server-revoke'));
   assert.equal(x.values.get('user-a:org-a').pending_revoke,true);
+});
+
+const phoneSettings={push_ready:true,vapid_public_key:'public',organization_id:'org-a'};
+
+test('Android permission is requested synchronously on Enable, before any storage await',async()=>{
+  const x=rig({mobile:true});
+  const enrollment=x.actions.enroll('PHONE',phoneSettings);
+  assert.deepEqual(x.operations,['permission'],'The user gesture must reach the permission API before yielding');
+  await enrollment;
+  assert.ok(x.operations.indexOf('permission')<x.operations.indexOf('read'));
+  assert.ok(x.operations.includes('rpc:admin_enroll_push'));
+});
+
+test('denied or dismissed permission leaves registration and device identity untouched',async()=>{
+  for(const permission of ['denied','default']){
+    const x=rig({mobile:true,permission});
+    if(permission==='denied')await assert.rejects(x.actions.enroll('PHONE',phoneSettings),/Notifications are blocked/);
+    else assert.equal((await x.actions.enroll('PHONE',phoneSettings)).permissionPending,true);
+    assert.deepEqual(x.operations,['permission']);
+    assert.equal(x.stored.size,0);
+  }
+});
+
+test('actor switch during identity read after permission cannot register a service worker or enroll',async()=>{
+  const x=rig({mobile:true,onRead:ctx=>{
+    ctx.currentUser={id:'user-b',app_metadata:{organization_id:'org-b'}};
+  }});
+  await assert.rejects(x.actions.enroll('PHONE',phoneSettings),/Session switched/);
+  assert.deepEqual(x.operations,['permission','read']);
+});
+
+test('late grant uses the original enrollment path without a second permission request',async()=>{
+  const x=rig({mobile:true,permission:'default'});
+  assert.equal((await x.actions.enroll('PHONE',phoneSettings)).permissionPending,true);
+  assert.deepEqual(x.operations,['permission']);
+  x.ctx.Notification.permission='granted';
+  await x.actions.enroll('PHONE',phoneSettings,true);
+  assert.equal(x.operations.filter(op=>op==='permission').length,1);
+  assert.equal(x.operations.filter(op=>op==='rpc:admin_enroll_push').length,1);
+  assert.equal(x.stored.get('user-a:org-a').pending_revoke,false);
+});
+
+test('late grant lost before continuation cannot request permission or enroll',async()=>{
+  const x=rig({mobile:true});
+  x.ctx.Notification.permission='default';
+  await assert.rejects(x.actions.enroll('PHONE',phoneSettings,true),/permission changed/);
+  assert.deepEqual(x.operations,[]);
 });

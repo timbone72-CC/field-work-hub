@@ -9,7 +9,7 @@ begin
   cfg:=jsonb_build_object('schema',1,'revision',gen_random_uuid(),'total',jsonb_build_object('enabled',false,'minimum',0),'items','[]'::jsonb);
   perform set_config('request.jwt.claims',jsonb_build_object('sub',p_admin,'session_id',p_admin,
     'app_metadata',jsonb_build_object('role','ADMIN','organization_id',p_org))::text,true);
-  select (j->>'work_order_id')::uuid into wo from public.admin_create_work_order_v4(false,'RECOVERY-'||photo,'TEST','TEST','',current_date,p_actor,cfg) j;
+  select (j->>'work_order_id')::uuid into wo from fwh_test_fixtures.legacy_create_work_order_v4(false,'RECOVERY-'||photo,'TEST','TEST','',current_date,p_actor,cfg) j;
   update public.work_orders set responsible_team_id=p_team where id=wo;
   select current_run_id into run from public.work_orders where id=wo;
   select id into instance from public.work_order_assignments where run_id=run and assignment_ended_at is null;
@@ -81,7 +81,35 @@ begin
   select * into t from private.photo_transfers where photo_id=p1;
   if t.object_key<>org::text||'/'||t.work_order_id::text||'/'||t.run_id::text||'/'||p1::text||'.jpg'
     or (select count(*) from private.photo_transfers where photo_id=p1)<>1 then raise exception 'Object identity not deterministic/unique';end if;
+  -- Existing exact transfer fixture: registration alone is not a stall.
+  perform private.admin_alert_reconcile_internal(t.work_order_id,org);
+  if exists(select 1 from private.admin_alert_issues where work_order_id=t.work_order_id
+      and alert_type='UPLOAD_PROBLEM' and resolved_at is null)
+  then raise exception 'Unstarted upload invented a stall';end if;
   execute 'set local role authenticated';
+  perform public.report_photo_transfer_progress(p1,t.version,0);
+  execute 'reset role';
+  update private.photo_transfers set upload_progress_at=clock_timestamp()-interval '31 minutes' where photo_id=p1;
+  execute 'set local role authenticated';
+  perform public.report_photo_transfer_progress(p1,t.version,0);
+  execute 'reset role';
+  perform private.admin_alert_reconcile_internal(t.work_order_id,org);
+  if not exists(select 1 from private.admin_alert_issues where work_order_id=t.work_order_id
+      and alert_type='UPLOAD_PROBLEM' and resolved_at is null)
+  then raise exception 'No-progress report did not create a timed stall';end if;
+  execute 'set local role authenticated';
+  perform public.report_photo_transfer_progress(p1,t.version,1000);
+  execute 'reset role';
+  perform private.admin_alert_reconcile_internal(t.work_order_id,org);
+  if exists(select 1 from private.admin_alert_issues where work_order_id=t.work_order_id
+      and alert_type='UPLOAD_PROBLEM' and resolved_at is null)
+    or (select state from private.photo_transfers where photo_id=p1)<>'WAITING'
+  then raise exception 'Progress did not reconcile stall or fabricated receipt';end if;
+  execute 'set local role authenticated';
+  denied:=false;
+  begin perform public.report_photo_transfer_progress(other_photo,t.version,0);
+    exception when insufficient_privilege then denied:=true;end;
+  if not denied then raise exception 'Foreign photo progress was allowed';end if;
   denied:=false;
   begin perform public.confirm_photo_transfer(receipt_action,p1,t.version,contractor,contractor,object_id,'TEST-V1',t.bucket,t.object_key,repeat('b',64),250000);
     exception when insufficient_privilege then denied:=true;end;

@@ -6,17 +6,7 @@ Define which tests run, when they run, and when testing must stop work. The goal
 
 ## Mandatory reread before test planning
 
-Before selecting tests, interpreting a failure, declaring a runtime head ready, or staging a device gate:
-
-1. read `AGENTS.md` completely;
-2. read the relevant phase in `docs/ROADMAP.md` completely;
-3. read `CHANGE_CONTROL_CONTRACT.md`;
-4. read `INTEGRATION_CONTRACT.md` when the work touches Supabase/Auth/RLS, local persistence, offline behavior, reassignment, camera/photos, background sync, remote storage, upload, retry, or cleanup;
-5. read `docs/PHASE_STAGING_DOCTRINE.md` before deciding that phone/device evidence is required or before declaring a device gate complete.
-
-Do not replace these rereads with memory, a chat summary, prior CI results from another runtime head, or earlier-session notes.
-
-If the roadmap does not define the behavior being tested, **STOP. Testing cannot invent the product rule.**
+Follow `AGENTS.md` and `RULE_INDEX.md` for the mandatory reads and approved behavior; testing cannot invent a product rule. Read the staging doctrine for genuine device boundaries. Prior CI from another runtime head cannot establish final-head verification unless the current required workflow positively verifies identical relevant inputs and eligible successful trusted main evidence under the approved change-aware rule below.
 
 ## Development loop
 
@@ -30,11 +20,15 @@ If the roadmap does not define the behavior being tested, **STOP. Testing cannot
 Before merging a runtime change:
 
 1. focused tests for the changed behavior pass;
-2. the complete automated suite passes once on the exact final runtime head;
-3. affected smoke/device/provider checks required by the change class pass;
+2. complete affected automated suites pass once on the exact final runtime head; unaffected component evidence may be reused only under an implemented, verified, approved change-aware rule;
+3. affected checks that genuinely gate merge pass; checks requiring deployed operation occur at the authorized activation/acceptance boundary, not before deployment;
 4. the tested head is the head proposed for merge.
 
 A successful CI run on the exact final runtime head satisfies the complete-suite requirement. Do not duplicate it locally without a concrete reason.
+
+**Change-aware Android verification (Package 2):** Keep the required Android workflow/job. For PRs based on an ancestor main commit with a successful complete Android main-push run, reuse that evidence only when the entire exact base-to-head change set consists of modifications to `docs/ROADMAP.md`, `dashboard/styles.css` and/or existing top-level `tests/functions/*.test.mjs` Node test files (the existing required dashboard/functions gate runs these tests). Missing evidence, other paths, additions/deletions/renames, changed workflows, shared contracts, source or dependencies, ambiguous comparisons and main pushes run full Android verification. Record the reused base in the job log; do not claim a new APK or test execution. Exact-main build, signer and artifact verification remain mandatory. Backend runtime source, migrations, shared contracts and security-sensitive changes still require full applicable verification. Do not add one-off exceptions for individual PRs. Expand only after demonstrating independence in the existing workflow and regression suite.
+
+**Change-aware database and dashboard verification (Package 2):** Retain the existing required workflow/job names and full main-push checks. Use the same exact-head, complete-diff and successful exact-base main-push evidence rule as Android, including full fallback for missing, failed, stale or ambiguous evidence. The database gate may reuse the existing SQL/migration/race-suite evidence only for modifications to the roadmap, dashboard CSS, or existing top-level Node function test files; the cheap storage configuration check still runs and the existing PostgreSQL service still starts. The dashboard may reuse prior Node/browser runtime-suite evidence only for roadmap modifications; its current governance, source guards, packaging and undeployed preview artifacts still run. Browser evidence is not regenerated on reuse. All application/backend source, shared contracts, verification changes, new/deleted/renamed/unknown paths require the existing full applicable suites. No required check or approval rule changes. These narrow cases are deliberate; do not treat general Android-only or backend-only source changes as independent without additional dependency evidence.
 
 ## Accepted evidence and retest decision
 
@@ -47,7 +41,7 @@ Use one decision per proposed reality check:
 - **INVALIDATED:** A specific code/configuration/identity change or actual contradiction undermines a previously accepted assertion. Record **what changed and why that exact proof no longer applies**; repeat *only* the affected observation, not the whole old test or unrelated phases.
 - **BLOCKED:** Required credentials, permission, provider access or a safety fact are unavailable. Stop the dependent action without faking PASS or provoking retries. Continue other independent approved work; do not create substitute test work orders or a new review gate.
 
-This classification is a **decision rule inside existing Phase 5–8 acceptance**, not a new approval, document, PR, checklist or physical test. The operator may report a result once; preserve it without requesting a second screenshot. If a newly affected security/data-preservation/remote-identity boundary genuinely needs verification, fail closed until that narrow evidence exists. Existing Level 3 operator approval, exact-head final CI and documented deployment/rollback authority are unchanged.
+This classification is a **decision rule inside existing Phase 5–8 acceptance**, not a new approval, document, PR, checklist or physical test. The operator may report a result once; preserve it without requesting a second screenshot. If a newly affected security/data-preservation/remote-identity boundary genuinely needs verification, fail closed until that narrow evidence exists. Existing Level 3 operator approval, exact-head final CI and documented deployment/rollback authority are governed by GOVERNANCE.md; compatible development rollout actions may be authorized together.
 
 **Phase 7 pilot interpretation:** The roadmap's scenario catalog describes coverage for realistic repeated *operation*, not a command to rerun every historical camera, offline, receipt or Google Drive test. Review credited evidence first, observe normal integrated field use for *unproven interactions or newly activated behavior*, and record only missing/invalidated boundaries. This does not waive the actual integrated pilot or Phase 8 production-specific reality gates.
 
@@ -63,7 +57,7 @@ Cover:
 - Admin vs Contractor and tier-authorized Supervisor permissions, scoped team/organization isolation and Product Owner-only entitlement authority;
 - server-authoritative assignment;
 - assign/reassign validation;
-- durable contractor download receipt versus one-tap human Accept, with fresh exact-instance facts and no automatic acknowledgment from Start/Finish;
+- durable contractor download receipt versus human acceptance: explicit Accept or the operator-approved deliberate Start Work tap queues exact-instance ACK before START atomically; duplicate/restart/replay preserves both UUIDs/times, existing acknowledgment is reused, and download/sign-in/refresh/Finish or historical Start never backfills acceptance;
 - consent-required handoff of in-progress work;
 - stale/unauthorized client requests denied by server;
 - narrow RPC behavior and direct-table privilege boundaries.

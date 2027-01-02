@@ -12,6 +12,7 @@ let staffingRosterBusy = false;
 let staffingRosterNeedsRefresh = false;
 let staffingWork = null;
 let staffingWorkBusy = false;
+let staffingWorkspaceOpening = false;
 let staffingDetailGeneration = 0;
 let staffingWorkDetail = null;
 let staffingWorkEditPending = null;
@@ -47,7 +48,9 @@ function staffingCard() {
       <h2>Supervisor work and staffing</h2><p id="staffing-account" class="muted"></p>
     </div><button type="button" id="staffing-sign-out" class="secondary">Sign Out</button></div>
     <p class="muted">Work orders below are limited to current server-authorized teams.
-      Only due-date corrections and appended instructions are editable here. Assignments, photos and Send remain unavailable.</p>
+      Use Work Orders for the shared job workspace, including creation, templates, review and delivery.
+      The controls below retain the existing scoped staffing, assignment and audited handoff actions.</p>
+    <button type="button" id="staffing-open-workspace">Open Work Orders</button>
     <p id="staffing-capacity" class="muted"></p>
     <button type="button" class="secondary" id="staffing-refresh">Refresh staffing</button>
     <p id="staffing-status" class="status" role="status" aria-live="polite"></p>
@@ -65,10 +68,12 @@ function staffingCard() {
       <label>Reason for staffing change<input id="staffing-reason" maxlength="1000" required></label>
       <button id="staffing-submit" type="submit">Request one-time setup link</button>
     </form>
+    <div id="staffing-account-access" class="hidden"></div>
+    <div id="staffing-contractor-recruitment" class="hidden"></div>
     <section id="staffing-roster-area" class="subsection">
       <h3>Contractor placement</h3>
       <p class="muted">Tier 2 may place an available unassigned Contractor into a supervised team.
-        Tier 3 may also move an idle Contractor between teams. Active work requires a separate reviewed handoff.</p>
+        Tier 3 may review a roster move between teams while existing assignments remain in their original team. Moving a job itself requires a separate reviewed handoff.</p>
       <p id="staffing-roster-status" role="status" aria-live="polite"></p>
       <form id="staffing-roster-form" autocomplete="off">
         <label>Eligible Contractor<select id="staffing-roster-person" required></select></label>
@@ -122,6 +127,7 @@ function staffingCard() {
     </div>`;
   document.querySelector('main.shell').append(card);
   card.querySelector('#staffing-sign-out').addEventListener('click', () => signOutButton.click());
+  card.querySelector('#staffing-open-workspace').addEventListener('click', () => void openSupervisorWorkWorkspace());
   card.querySelector('#staffing-refresh').addEventListener('click', () => {
     staffingNeedsRefresh = false;
     void staffingRefresh().catch(error => staffingMessage(error.message, true));
@@ -467,6 +473,25 @@ function staffingRenderWork() {
   card.querySelector('#staffing-invite-form').classList.toggle('hidden', work?.tier < 2);
   card.querySelector('#staffing-roster-area').classList.toggle('hidden', work?.tier < 2);
   card.querySelector('#staffing-capacity').classList.toggle('hidden', work?.tier < 2);
+  const access = card.querySelector('#staffing-account-access');
+  access.classList.toggle('hidden', !(work?.tier >= 2));
+  if (work?.tier >= 2) mountManagedAccess(access);
+  else access.replaceChildren();
+  const recruitment = card.querySelector('#staffing-contractor-recruitment');
+  recruitment.classList.toggle('hidden', work?.tier !== 3);
+  if (work?.tier === 3 && staffingSnapshot) {
+    ensureContractorManagementUi(recruitment,staffingSnapshot.teams);
+    const select=recruitment.querySelector('#contractor-invite-team');
+    if (select) {
+      const prior=select.value;
+      select.replaceChildren(new Option('Choose supervised team',''));
+      for (const team of staffingSnapshot.teams) select.add(new Option(team.name,team.team_id));
+      if ([...select.options].some(o=>o.value===prior)) select.value=prior;
+    }
+  } else if (recruitment.children.length) {
+    recruitment.replaceChildren();
+    contractorManagementReady=false; contractorSeatAvailable=false; contractorInvitationsRendered=false;
+  }
   staffingRenderHandoff();
 }
 async function staffingLoadMore() {
@@ -519,7 +544,74 @@ async function showScopedStaffingPortal(organizationId) {
   card.querySelector('#staffing-account').textContent = currentUser.email || 'Supervisor account';
   if (snapshot) { staffingRender(); staffingRenderRoster(); }
   staffingRenderWork();
+  if(NotificationCenter.hasLinkedAlert?.()) await openSupervisorWorkWorkspace();
 }
+// Switch to the existing office job workspace only after a fresh server scope
+// read, bounded work list and eligible contractor list succeed for this actor.
+async function openSupervisorWorkWorkspace() {
+  if (staffingWorkspaceOpening || staffingWorkBusy || staffingWorkEditPending || staffingWorkEditBusy
+      || SupervisorPhotoReview.blocked || SupervisorAssignmentCandidates.blocked
+      || staffingPending || staffingBusy || staffingRosterPending || staffingRosterBusy
+      || staffingHandoffPending || staffingHandoffBusy) {
+    staffingMessage('Resolve the pending Supervisor action before changing workspaces.', true);
+    return;
+  }
+  const check = staffingIdentity();
+  if (!staffingStillCurrent(check)) return;
+  const card = staffingCard(), button = card.querySelector('#staffing-open-workspace');
+  staffingWorkspaceOpening = true; button.disabled = true;
+  try {
+    const work = await staffingReadWorkPage(check.org);
+    if (!staffingStillCurrent(check)) return;
+    const [rows, users] = await Promise.all([fetchWorkOrders(), fetchAssignableUsers()]);
+    if (!staffingStillCurrent(check)) return;
+    verifyAdminRls(rows, check.org);
+    if (!Array.isArray(users)) throw new Error('Unexpected Contractor response.');
+    // A scope change must clear old Supervisor DOM and selected details.
+    if (staffingWork && (staffingWork.tier !== work.tier ||
+        staffingWork.scopeFingerprint !== work.scopeFingerprint)) {
+      signOutButton.click();
+      setLoginStatus('Supervisor work scope changed. Sign in again.', true);
+      return;
+    }
+    staffingClearWorkDetail();
+    renderSignedIn(rows, users, check.org);
+    card.classList.add('hidden');
+  } catch (error) {
+    if (!staffingStillCurrent(check)) return;
+    if ([401,403].includes(error?.status)) {
+      signOutButton.click();
+      setLoginStatus('Current Supervisor work access could not be verified. Sign in again.', true);
+    } else {
+      staffingMessage(error.message || 'Unable to open Work Orders. Try again.', true);
+    }
+  } finally {
+    if (staffingStillCurrent(check)) { staffingWorkspaceOpening = false; button.disabled = false; }
+  }
+}
+async function returnToSupervisorControls() {
+  const check = staffingIdentity();
+  if (!staffingStillCurrent(check) || staffingWorkspaceOpening || adminWritesPending) return;
+  const button = document.getElementById('supervisor-return-to-team');
+  staffingWorkspaceOpening = true; button.disabled = true;
+  try {
+    await showScopedStaffingPortal(check.org);
+    if (!staffingStillCurrent(check)) return;
+    stopAdminAutoRefresh();
+    closeEditor(true);
+  } catch (error) {
+    if (staffingStillCurrent(check)) {
+      if ([401,403].includes(error?.status)) {
+        signOutButton.click(); setLoginStatus('Current Supervisor access could not be verified.', true);
+      } else setAdminAutoRefreshStatus(error.message || 'Unable to open Supervisor controls.');
+    }
+  } finally {
+    if (staffingStillCurrent(check)) { staffingWorkspaceOpening = false; button.disabled = false; }
+  }
+}
+document.getElementById('supervisor-return-to-team').addEventListener('click', () => {
+  CreateJobDrafts.guard(() => JobWorkspace.guard(() => void returnToSupervisorControls()));
+});
 async function staffingRefresh() {
   const check = staffingIdentity();
   if (staffingWorkEditPending || staffingWorkEditBusy || SupervisorPhotoReview.blocked) {
@@ -674,7 +766,7 @@ function staffingRenderRoster() {
     for (const person of roster.people) {
       // Busy Contractors are displayed as unavailable, never offered for a
       // roster-only move. The transaction rechecks this under database locks.
-      const mayMove=person.idle && (roster.tier===3 || !person.team_id);
+      const mayMove=(person.idle && !person.team_id) || (roster.tier===3 && Boolean(person.team_id));
       const label=`${person.email || person.user_id} · ${person.team_id
         ? (staff.teams.find(t=>t.team_id===person.team_id)?.name || 'Assigned team')
         : 'Unassigned'}${person.idle?'':' · Open work'}`;
@@ -696,7 +788,7 @@ function staffingRenderRoster() {
     teamSelect.value=previousTeam;
   const submit=card.querySelector('#staffing-roster-submit');
   submit.disabled=staffingRosterBusy || staffingRosterNeedsRefresh
-    || !chosen || !chosen.idle || (roster.tier===2 && Boolean(chosen.team_id))
+    || !chosen || (!chosen.idle && !(roster.tier===3 && chosen.team_id)) || (roster.tier===2 && Boolean(chosen.team_id))
     || !staff?.teams?.some(t=>t.team_id===teamSelect.value && t.team_id!==chosen.team_id);
 }
 async function staffingPlaceContractor() {
@@ -706,10 +798,10 @@ async function staffingPlaceContractor() {
   const teamId=card.querySelector('#staffing-roster-team').value;
   const reason=card.querySelector('#staffing-roster-reason').value.trim();
   const chosen=roster.people.find(p=>p.user_id===userId);
-  if (!chosen || !chosen.idle || (roster.tier===2 && chosen.team_id)
+  if (!chosen || (!chosen.idle && !(roster.tier===3 && chosen.team_id)) || (roster.tier===2 && chosen.team_id)
     || !staffingSnapshot?.teams.some(t=>t.team_id===teamId)
     || chosen.team_id===teamId || !reason || reason.length>1000) {
-    staffingRosterMessage('Select an idle, eligible Contractor and a different authorized team.',true);
+    staffingRosterMessage('Select an eligible Contractor and a different authorized team.',true);
     return;
   }
   const request={p_org:check.org,p_user:userId,p_team:teamId,
@@ -718,17 +810,26 @@ async function staffingPlaceContractor() {
     staffingRosterMessage('The original move is unresolved. Restore its exact Contractor, team and reason before retrying.',true);
     return;
   }
-  staffingRosterPending ||= {action:crypto.randomUUID(),request};
   staffingRosterBusy=true;
   card.querySelector('#staffing-roster-submit').disabled=true;
   staffingRosterMessage('Confirming exact Contractor roster action…');
   try {
-    const response=await adminFetch(`${SUPABASE_URL}/rest/v1/rpc/manage_idle_contractor_roster`,{
+    if (!staffingRosterPending) {
+      const fingerprint = !chosen.idle
+        ? await reviewRosterTransfer(request,()=>staffingStillCurrent(check)) : null;
+      if (!chosen.idle && !fingerprint) return;
+      staffingRosterPending = {action:crypto.randomUUID(),request,fingerprint};
+    }
+    const fingerprint=staffingRosterPending.fingerprint;
+    const response=await adminFetch(`${SUPABASE_URL}/rest/v1/rpc/${fingerprint?'manage_reviewed_contractor_roster':'manage_idle_contractor_roster'}`,{
       method:'POST',headers:authHeaders(true),
-      body:JSON.stringify({...request,p_action:staffingRosterPending.action})
+      body:JSON.stringify({...request,p_action:staffingRosterPending.action,...(fingerprint?{p_review_fingerprint:fingerprint}:{})})
     });
     const outcome=await response.json().catch(()=>({}));
     if (!staffingStillCurrent(check)) return;
+    if (!response.ok && response.status>=400 && response.status<500 && ![408,429].includes(response.status)) {
+      staffingRosterPending=null; throw new Error(outcome.message||'Roster review or authority changed.');
+    }
     if (!response.ok || outcome.action_id!==staffingRosterPending.action
       || outcome.user_id!==userId || outcome.new_team_id!==teamId
       || !outcome.revision) throw new Error(
@@ -921,6 +1022,11 @@ function staffingSignedOut() {
   staffingRosterNeedsRefresh = false;
   staffingWork = null;
   staffingWorkBusy = false;
+  staffingWorkspaceOpening = false;
+  const openWorkspace = document.getElementById('staffing-open-workspace');
+  if (openWorkspace) openWorkspace.disabled = false;
+  const returnToTeam = document.getElementById('supervisor-return-to-team');
+  returnToTeam.hidden = true; returnToTeam.disabled = false;
   SupervisorPhotoReview.reset();
   staffingWorkEditPending = null;
   staffingWorkEditBusy = false;
@@ -937,6 +1043,8 @@ function staffingSignedOut() {
     card.querySelector('#staffing-link').value = '';
     card.querySelector('#staffing-link-result').classList.add('hidden');
     card.querySelector('#staffing-invite-form').reset();
+    card.querySelector('#staffing-account-access').replaceChildren();
+    card.querySelector('#staffing-contractor-recruitment').replaceChildren();
     card.querySelector('#staffing-roster-form').reset();
     card.querySelector('#staffing-roster-person').replaceChildren();
     card.querySelector('#staffing-roster-team').replaceChildren();

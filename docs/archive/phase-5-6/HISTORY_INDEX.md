@@ -86,3 +86,19 @@ The prior 5,216-line record at blob `d7c380ab1a22858baf02c5d2860e1a24dbfc2898`, 
 | 60 | [Dated handoff part 60](2026-11-16/PHASE_5_6_HISTORY_PART_60.md) | Superseded November 15 navigation source and template acceptance handoffs, verbatim |
 
 | 61 | [Dated handoff part 61](2026-11-16/PHASE_5_6_HISTORY_PART_61.md) | Superseded November 16 correction-save and returned-visit checkpoints, verbatim |
+
+| 62 | [Dated handoff part 62](2026-11-17/PHASE_5_6_HISTORY_PART_62.md) | Full deferred PR #116 implementation record at 545e7508, preserved verbatim before current-owner transfer |
+
+| 63 | [Dated handoff part 63](2026-11-17/PHASE_5_6_HISTORY_PART_63.md) | Superseded November 15 construction pointers and earlier ownership/completion snapshot, preserved verbatim |
+
+| 64 | [Dated handoff part 64](2026-11-17/PHASE_5_6_HISTORY_PART_64.md) | Full post-PR122 accepted-company/6D selection checkpoint, preserved verbatim before Start/Accept refinement |
+
+| 65 | [Dated handoff part 65](2026-11-26/PHASE_5_6_HISTORY_PART_65.md) | Full November 18 implementation record preserved verbatim before November 26 combined-delivery/closure reconciliation |
+
+| 66 | [Dated handoff part 66](2026-11-26/PHASE_5_6_HISTORY_PART_66.md) | Full post-#130 cleanup/dependency checkpoint preserved verbatim before actual manifest-only acceptance |
+
+| 67 | [Dated handoff part 67](2026-11-27/PHASE_5_6_HISTORY_PART_67.md) | Full post-#131 manifest-only acceptance and prior two-package preparation checkpoint, preserved verbatim before independent delivery acceptance |
+
+| 68 | [Dated handoff part 68](2026-11-27/PHASE_5_6_HISTORY_PART_68.md) | Full pre-v50 device-acceptance handoff, including superseded v48/v49 construction, preserved verbatim |
+
+| 69 | [Dated handoff part 69](2026-11-27/PHASE_5_6_HISTORY_PART_69.md) | PR #137 earlier construction and correction evidence archived verbatim from 89c04c9 to restore active record size limit |
